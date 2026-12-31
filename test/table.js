@@ -2,6 +2,7 @@
 import { chromium } from 'playwright'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import assert from 'node:assert/strict'
 import { presets } from '../public/games.js'
 import { canBot } from '../public/rules.js'
@@ -14,9 +15,12 @@ const [output] = await once(server.stdout, 'data')
 const url = 'http://127.0.0.1:' + output.toString().trim().split(' ').at(-1)
 const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' })
 const errors = []
+// Each parallel scenario owns its browser contexts, including the other seats in a room.
+const contexts = new AsyncLocalStorage()
 
 async function open(width, height, options = {}, path = '/') {
   const context = await browser.newContext({ viewport: { width, height }, ...options })
+  contexts.getStore().push(context)
   const p = await context.newPage()
   p.setDefaultTimeout(process.env.CI ? 12000 : 5000)
   p.on('pageerror', (e) => errors.push(e.stack))
@@ -278,8 +282,15 @@ async function game(key) {
     [1440, 900],
   ]) {
     await p.setViewportSize({ width, height })
-    await p.waitForTimeout(120)
-    const issues = await p.evaluate(() => {
+    // ResizeObserver measures the scene, then the animation frame positions its cards.
+    // On a busy runner both steps can finish well after a fixed timeout.
+    await p.waitForFunction(
+      (narrow) => document.querySelector('.scene').classList.contains('narrow') === narrow,
+      width < 700,
+    )
+    const issues = await p.evaluate(async () => {
+      await document.fonts.ready
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       const out = []
       const root = document.documentElement
       if (root.scrollWidth > innerWidth || root.scrollHeight > innerHeight) out.push('défilement')
@@ -559,8 +570,9 @@ try {
     Array.from({ length: 4 }, async () => {
       while (queue.length) {
         const [name, run] = queue.shift()
+        const owned = []
         try {
-          await run()
+          await contexts.run(owned, run)
         } catch (e) {
           failed.push(
             name +
@@ -573,6 +585,8 @@ try {
                 .slice(0, 2)
                 .join('\n'),
           )
+        } finally {
+          await Promise.all(owned.map((context) => context.close()))
         }
       }
     }),
