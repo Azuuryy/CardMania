@@ -5,7 +5,10 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/*.test.js",
-    "test:e2e": "node test/browser.js && node test/table.js && node test/library.js && node test/lobby.js && node test/map.js && node test/pack.js && node test/reactions.js"
+    "test:e2e": "npm run test:e2e:browser && npm run test:e2e:table && npm run test:e2e:studio",
+    "test:e2e:browser": "node test/browser.js",
+    "test:e2e:table": "node test/table.js && node test/library.js && node test/reactions.js",
+    "test:e2e:studio": "node test/lobby.js && node test/map.js && node test/pack.js"
   },
   "engines": {
     "node": ">=22.13.0"
