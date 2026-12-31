@@ -74,6 +74,33 @@ try {
   assert.equal(await p.locator('.entry').count(), 2)
   await p.close()
 
+  // Two tabs share the same games without erasing each other's.
+  const one = await page(1000, 800)
+  const two = await one.context().newPage()
+  two.setDefaultTimeout(4500)
+  await two.goto(url)
+  const add = async (tab, title) => {
+    await action(tab, 'saved')
+    await action(tab, 'import')
+    await tab.fill('dialog textarea', pack({ key: 'rami', cfg: { ...presets.rami, title } }))
+    await submit(tab)
+    await tab.locator('.entry', { hasText: title }).waitFor()
+  }
+  await add(one, 'Un')
+  await action(two, 'saved')
+  await two.locator('.entry', { hasText: 'Un' }).waitFor()
+  await action(two, 'edit-0')
+  await two.locator('[data-cmd="tab:setup"]').click()
+  await two.fill('[name=hand]', '6')
+  await add(one, 'Deux')
+  await action(one, 'delete-0')
+  await one.locator('.entry').nth(1).waitFor({ state: 'detached' })
+  await two.locator('[data-cmd=save]').click()
+  await two.locator('#toast').getByText('Enregistré').waitFor()
+  assert.deepEqual(await stored(two), ['Deux', 'Un'])
+  await one.locator('.entry', { hasText: 'Un' }).waitFor()
+  await one.close()
+
   const host = await page(1000, 800)
   await host.locator('.tile.prisme').click()
   await submit(host)
@@ -85,6 +112,10 @@ try {
   await action(guest, 'keep')
   await guest.locator('#toast').getByText('ajouté à Mes jeux', { exact: false }).waitFor()
   assert.deepEqual(await stored(guest), ['Tilt !'])
+  assert.match(
+    (await Promise.all([guest.waitForEvent('download'), action(guest, 'share')]))[0].suggestedFilename(),
+    /^tilt/,
+  )
   await guest.goto(url)
   await fit(guest)
   console.log('OK : importer, exporter, supprimer, annuler, stockage refusé et copie par un invité.')

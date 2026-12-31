@@ -55,11 +55,12 @@ const choices = (values) => Object.fromEntries(values.map((v) => [v, v]))
 // Links follow the size of the map: one observer for the whole page, moved to the studio in use.
 const watch = new ResizeObserver(([entry]) => drawLinks(entry.target))
 /* `host` is what the page offers: play, save, exit, exportGame, copyGame, importGame, forget, toast, and trial
-   when the game can be tried alone. `index` is the place in Mes jeux, or -1. `base` is the last saved state. */
-export function studio(modal, initial, { index = -1, base, model, ...host }) {
+   when the game can be tried alone. `id` is the game in Mes jeux, if any. `base` is the last saved state and
+   `prices` the points as they were typed, when coming back to a draft. */
+export function studio(modal, initial, { id, base, prices: typed, model, ...host }) {
   const { toast } = host
-  const cfg = {
-    teamFormat: format(initial),
+  const complete = (source) => ({
+    teamFormat: format(source),
     shareHands: false,
     phases: [],
     opening: [],
@@ -67,15 +68,18 @@ export function studio(modal, initial, { index = -1, base, model, ...host }) {
     trumpRanks: '',
     trumpPoints: '',
     actionCards: [],
-    ...structuredClone(initial),
-  }
-  cfg.palette = palette.map((h, i) => cfg.palette?.[i] || h)
+    ...structuredClone(source),
+    palette: palette.map((h, i) => source.palette?.[i] || h),
+  })
+  const cfg = complete(initial)
   const linked = () => cfg.actionCards.filter((a) => !a.face || allRanks(cfg).includes(a.face))
   const output = () => {
     const result = structuredClone(cfg)
     const modes = Object.keys(available(cfg))
     if (modes.length && !modes.includes(cfg.teamFormat)) result.teamFormat = modes[0]
     if (!modes.some((m) => m !== 'solo')) result.shareHands = false
+    // Shared hands need the team formats to be named when solo is proposed first.
+    else if (result.shareHands && result.teamFormat === 'solo') result.teamFormats ??= modes
     const allowed = priceOptions()
     result.points = items(result.points)
       .filter((term) => Object.hasOwn(allowed, term.split('=')[0]))
@@ -88,7 +92,7 @@ export function studio(modal, initial, { index = -1, base, model, ...host }) {
       points: v.points,
       role: v.key ? '*' : v.protected ? '!' : '',
     }))
-  const prices = readPrices()
+  const prices = typed ? structuredClone(typed) : readPrices()
   const updatePrices = () => {
     cfg.points = prices.map((p) => p.key + '=' + p.points + p.role).join(' ')
   }
@@ -435,7 +439,7 @@ export function studio(modal, initial, { index = -1, base, model, ...host }) {
   const untouched = JSON.stringify(initial) === JSON.stringify(model)
   const dirty = () => state() !== base
   const status = () =>
-    index >= 0
+    id
       ? dirty()
         ? 'Modifié, pas encore enregistré'
         : 'Dans Mes jeux'
@@ -448,7 +452,7 @@ export function studio(modal, initial, { index = -1, base, model, ...host }) {
       `<button type="button" class="key ${cls}" data-cmd="${cmd}" aria-label="${label}" title="${label}" ${off}>${icon(symbol)}<span>${label}</span></button>`
     return `${button('exit', icon('back'), 'ghost', 'Fermer l’atelier')}
     <div class="game-name"><h2 id="modal-title">${button('table', esc(cfg.title || 'Sans nom'), '', '')}</h2><small>${status()}</small></div>
-    <div class="keys">${host.trial ? key('test', 'users', 'Tester', 'trial', wrong) : ''}${key('play', 'play', 'Jouer avec', '', wrong)}${key('save', 'save', 'Enregistrer', 'main', wrong || (index >= 0 && !dirty() ? 'disabled' : ''))}
+    <div class="keys">${host.trial ? key('test', 'users', 'Tester', 'trial', wrong) : ''}${key('play', 'play', 'Jouer avec', '', wrong)}${key('save', 'save', 'Enregistrer', 'main', wrong || (id && !dirty() ? 'disabled' : ''))}
     <button type="button" class="ghost dots" data-cmd="menu" aria-haspopup="true" aria-label="Exporter, importer et autres actions" title="Autres actions">•••</button></div>`
   }
   function diagnose() {
@@ -577,7 +581,7 @@ export function studio(modal, initial, { index = -1, base, model, ...host }) {
       path = el.dataset.field
     if (el.classList.contains('find-op')) return flow.filter(el)
     if (el.dataset.format) {
-      const chosen = new Set(cfg.teamFormats || possible(cfg))
+      const chosen = new Set(cfg.teamFormats || possible({ ...cfg, min: 1, max: 8 }))
       chosen[el.checked ? 'add' : 'delete'](el.dataset.format)
       cfg.teamFormats = ['solo', ...formats].filter((m) => chosen.has(m))
       return render()
@@ -637,10 +641,10 @@ export function studio(modal, initial, { index = -1, base, model, ...host }) {
     if (['min', 'max'].includes(k)) $('.formats').innerHTML = teamOptions()
     refresh()
   }
-  function replace(next) {
+  function replace(next, points) {
     for (const k of Object.keys(cfg)) delete cfg[k]
     Object.assign(cfg, next)
-    prices.splice(0, prices.length, ...readPrices())
+    prices.splice(0, prices.length, ...(points || readPrices()))
     sel = null
     render('[data-cmd=menu]')
   }
@@ -652,10 +656,19 @@ export function studio(modal, initial, { index = -1, base, model, ...host }) {
     return !issue
   }
   // Everything needed to come back to this draft.
-  const pause = () => ({ cfg: { ...cfg, points: cfg.points.replaceAll('NaN', '0') }, index, base })
-  const leave = () => host.exit(dirty() ? pause() : null)
+  const pause = () => ({ cfg: { ...cfg }, prices, id, base })
+  const leave = () => {
+    host.remember(pause())
+    host.exit(dirty() ? pause() : null)
+  }
   modal.onkeydown = (e) => {
-    if (e.key !== 'Escape') return
+    if (e.key === 'Escape') back(e)
+  }
+  // The back gesture of a phone arrives here without any key.
+  modal.oncancel = (e) => {
+    if (e.target === modal) back(e)
+  }
+  function back(e) {
     e.preventDefault()
     const menu = $('.more-menu')
     if (menu) {
@@ -726,10 +739,10 @@ export function studio(modal, initial, { index = -1, base, model, ...host }) {
           ['text', 'copy', 'Copier le jeu en texte'],
           ['import', 'enter', 'Importer un jeu'],
           model && ['model', 'redo', 'Revenir au modèle ' + model.title],
-          index >= 0 && ['forget', 'close', 'Supprimer de Mes jeux'],
+          id && ['forget', 'close', 'Supprimer de Mes jeux'],
         ])
       case 'play':
-        return ready() && host.play(output(), index)
+        return ready() && host.play(output(), { id, base })
       case 'test':
         if (!ready()) return
         if (!canBot(cfg) && cfg.min > 1)
@@ -737,11 +750,12 @@ export function studio(modal, initial, { index = -1, base, model, ...host }) {
         return host.trial(output(), pause())
       case 'save': {
         if (!ready()) return
-        const kept = host.save(output(), index)
+        const kept = host.save(output(), id)
         if (!kept) return
-        index = kept.index
-        cfg.title = kept.title
+        id = kept.id
+        cfg.title = kept.cfg.title
         base = state()
+        host.remember(pause())
         render('[data-cmd=menu]')
         return toast('Enregistré dans Mes jeux.')
       }
@@ -752,17 +766,20 @@ export function studio(modal, initial, { index = -1, base, model, ...host }) {
       case 'import':
         return host.importGame(pause())
       case 'model': {
-        const before = { ...cfg }
-        replace({ ...cfg, teamFormats: undefined, ...structuredClone(model), title: cfg.title })
-        return toast('Règles du modèle rétablies.', () => replace(before))
+        const before = { ...cfg },
+          points = [...prices]
+        replace({ ...complete(model), title: cfg.title })
+        return toast('Règles du modèle rétablies.', () => replace(before, points))
       }
       case 'forget': {
-        const back = (i) => {
-          index = i
+        const restored = (old) => {
+          id = old
+          host.remember(pause())
           render()
         }
-        if (!host.forget(index, back)) return
-        index = -1
+        if (!host.forget(id, restored)) return
+        id = undefined
+        host.remember(pause())
         return render('[data-cmd=menu]')
       }
       case 'symbol':

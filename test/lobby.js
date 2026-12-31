@@ -32,6 +32,58 @@ async function join(host, name, size = [390, 844], options) {
   return p
 }
 
+// What other players do, or a refusal, must not undo what the host is doing.
+async function crossing() {
+  const a = await open('prisme')
+  await action(a, 'rules')
+  await a.locator('[data-cmd="tab:setup"]').click()
+  await a.fill('[name=hand]', '9')
+  await a.evaluate(() => {
+    const send = WebSocket.prototype.send
+    window.plain = () => (WebSocket.prototype.send = send)
+    WebSocket.prototype.send = function (m) {
+      if (!m.includes('"op":"config"')) return send.call(this, m)
+      window.release = () => send.call(this, m)
+    }
+  })
+  await a.locator('[data-cmd=play]').click()
+  const b = await join(a, 'Léa')
+  await seats(a, 2)
+  await a.evaluate(() => window.release())
+  await a.locator('#toast').getByText('La table a changé').waitFor()
+  assert.equal(await a.inputValue('[name=hand]'), '9')
+  await a.evaluate(() => window.plain())
+  await a.locator('[data-cmd=play]').click()
+  await a.locator('.studio').waitFor({ state: 'hidden' })
+  await action(a, 'rules')
+  await a.locator('[data-cmd="tab:setup"]').click()
+  assert.equal(await a.inputValue('[name=hand]'), '9')
+  await a.locator('[data-cmd=exit]').click()
+
+  // A refused format goes back to the one in use.
+  await a.evaluate(() => {
+    const send = WebSocket.prototype.send
+    WebSocket.prototype.send = function (m) {
+      send.call(this, m.replace(/"revision":\d+/, '"revision":-1'))
+    }
+  })
+  await a.selectOption('#team-mode', '2v2')
+  await a.locator('#toast').getByText('La table a changé').waitFor()
+  assert.equal(await a.inputValue('#team-mode'), 'solo')
+  await a.evaluate(() => window.plain())
+  await a.selectOption('#team-mode', '3v3')
+  await a.locator('.spot button').nth(3).waitFor()
+
+  // The menu of a free seat stays with its team when somebody else sits down.
+  await a.locator('.spot[data-group="1"] button').last().click()
+  await a.locator('.pop [data-action="bot-1"]').waitFor()
+  const before = await a.locator('.spot').count()
+  const c = await join(a, 'Max')
+  await a.waitForFunction((n) => document.querySelectorAll('.spot').length < n, before)
+  assert.equal(await a.locator('.pop [data-action="bot-0"]').count(), 0)
+  await Promise.all([a.close(), b.close(), c.close()])
+}
+
 async function gather() {
   const a = await open()
   await a.getByRole('heading', { name: 'À quoi on joue ?' }).waitFor()
@@ -86,7 +138,7 @@ async function gather() {
   // Robots, teams and swaps.
   await a.locator('.spot button').click()
   await action(a, 'bot')
-  await seats(b, 3)
+  await Promise.all([seats(a, 3), seats(b, 3)])
   await a.locator('#team-mode').selectOption('2v2')
   await status(a, 'Il manque 1 joueur pour commencer.')
   assert.ok(await a.locator('[data-action=start]').isDisabled())
@@ -121,7 +173,7 @@ async function gather() {
   await a.locator('header [data-action=panel]').click()
   await action(a, 'reset')
   await submit(a)
-  await seats(b, 3)
+  await Promise.all([seats(a, 3), seats(b, 3)])
   assert.equal(await b.locator('.scene').count(), 0)
 
   // Somebody away blocks the launch and is named.
@@ -231,7 +283,7 @@ async function glide() {
   await p.close()
 }
 try {
-  await every([gather(), human(), sizes(), glide()])
+  await every([crossing(), gather(), human(), sizes(), glide()])
   console.log('OK : salon à table, menus, équipes, robots, hors ligne, tailles et lancement.')
 } finally {
   await stop()

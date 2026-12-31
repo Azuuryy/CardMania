@@ -130,7 +130,7 @@ dialog.studio {
 }
 .studio .workspace {
   flex: 1;
-  padding: 24px 22px 40px;
+  padding: 24px 22px 96px;
   background: #17171e;
 }
 .studio .workspace > .sheet {
@@ -667,6 +667,14 @@ dialog.studio {
 
 .studio .drawer .qty strong {
   color: var(--ink);
+}
+
+/* A message never takes the click meant for the button below it. */
+.studio #toast {
+  pointer-events: none;
+}
+.studio #toast button {
+  pointer-events: auto;
 }
 
 /* The menu under the three dots */

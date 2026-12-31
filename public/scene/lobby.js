@@ -97,10 +97,12 @@ export function mountLobby(root) {
   function drawSeats() {
     const list = lobbySeats(room),
       kept = new Set()
-    let vacancies = 0
+    const vacancies = {}
     list.forEach((seat, k) => {
       const p = room.players[seat.i]
-      const id = p ? 'p' + seat.i : 'f' + vacancies++
+      // A free seat is known by its team, so its open menu cannot change side.
+      const rank = (vacancies[seat.team] = (vacancies[seat.team] || 0) + 1)
+      const id = p ? 'p' + seat.i : 'f' + seat.team + '-' + rank
       let node = nodes.get(id)
       if (!node) {
         node = document.createElement('div')
@@ -155,6 +157,8 @@ export function mountLobby(root) {
       `<div class="art ${key}">${tile(key)}</div><h2>${esc(cfg.title)}</h2><div class="tools">
       ${host ? btn('choose', icon('cards') + 'Changer', 'key') : ''}${btn('rules', icon('settings') + 'Règles', 'key')}${teams}${host && required(cfg) ? btn('mix', icon('users') + 'Mélanger', 'key') : ''}</div>`,
     )
+    // A refused choice goes back to the format in use.
+    if ($('#team-mode')) $('#team-mode').value = mode
     for (const option of root.querySelectorAll('#team-mode option'))
       option.disabled = limit({ ...cfg, teamFormat: option.value }) < players.length
   }

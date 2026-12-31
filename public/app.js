@@ -24,6 +24,9 @@ const prototype = params.get('proto')
 const $ = (s) => document.querySelector(s)
 const modal = $('dialog')
 const read = (key, fallback) => JSON.parse(localStorage.getItem(key) || 'null') ?? fallback
+// Another tab may write too: a game is known by its id, never by its place. Older entries had none.
+const readGames = () =>
+  read('games', []).map(({ id, key, cfg }, i) => ({ id: id || 'old-' + i, key, cfg: upgrade(key, cfg) }))
 const save = (key, v) => localStorage.setItem(key, JSON.stringify(v))
 let profile = read('profile', { name: 'Joueur' + Math.floor(100 + Math.random() * 900), avatar: 1 })
 let sound = read('sound', true),
@@ -31,7 +34,7 @@ let sound = read('sound', true),
   lobby = null,
   heard = [],
   unread = 0,
-  library = read('games', []).map(({ key, cfg }) => ({ key, cfg: upgrade(key, cfg) })),
+  library = readGames(),
   saved = false
 let room = null,
   ws,
@@ -75,7 +78,8 @@ function clickSound(high = false) {
   tone.stop(t + 0.08)
 }
 // The list only changes once the browser has really stored it.
-function storeGames(next) {
+function storeGames(change) {
+  const next = change(readGames())
   try {
     save('games', next)
   } catch {
@@ -85,14 +89,34 @@ function storeGames(next) {
   library = next
   return true
 }
-function keepGame({ key, cfg }, index = -1) {
-  if (index >= 0) return storeGames(library.with(index, { key, cfg })) ? index : -1
-  const title = freeTitle(
-    cfg.title,
-    library.map((g) => g.cfg.title),
-  )
-  return storeGames([...library, { key, cfg: { ...cfg, title } }]) ? library.length - 1 : -1
+// Updates the game known by `id`, or adds a new one. Returns what was stored, or null.
+function keepGame({ key, cfg }, id) {
+  let kept
+  const stored = storeGames((list) => {
+    const i = list.findIndex((g) => g.id === id)
+    if (i >= 0) return list.with(i, (kept = { id, key, cfg }))
+    const title = freeTitle(
+      cfg.title,
+      list.map((g) => g.cfg.title),
+    )
+    const fresh = Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(36)).join('')
+    kept = { id: fresh, key, cfg: { ...cfg, title } }
+    return [...list, kept]
+  })
+  return stored ? kept : null
 }
+// Returns what puts the game back, or null.
+function dropGame(id) {
+  const i = library.findIndex((g) => g.id === id),
+    game = library[i]
+  if (!storeGames((list) => list.filter((g) => g.id !== id))) return null
+  return () => storeGames((list) => list.toSpliced(i, 0, game))
+}
+addEventListener('storage', (e) => {
+  if (e.key !== 'games') return
+  library = readGames()
+  if (saved && !room && !practice) home()
+})
 function download(game) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([pack(game)], { type: 'application/json' }))
@@ -112,14 +136,14 @@ async function copyGame(game) {
 function openImport(onGame) {
   show('Importer un jeu', importForm)
   bindImport(modal.querySelector('form'), (game) => {
-    const i = keepGame(game)
-    if (i < 0) return
-    onGame(i)
-    toast('« ' + library[i].cfg.title + ' » ajouté à Mes jeux.')
+    const kept = keepGame(game)
+    if (!kept) return
+    onGame()
+    toast('« ' + kept.cfg.title + ' » ajouté à Mes jeux.')
   })
 }
 function show(title, html, form, look = '') {
-  modal.onkeydown = null
+  modal.onkeydown = modal.oncancel = null
   modal.className = look
   modal.innerHTML =
     `<div class="row"><h2 id="modal-title">${title}</h2>${tool('close', 'close', 'Fermer')}</div>` + html
@@ -329,7 +353,7 @@ function updateProfile(name, index = profile.avatar) {
   save('profile', profile)
   header()
 }
-function create(key, cfg, index = -1) {
+function create(key, cfg, from) {
   show(
     esc(cfg.title),
     `<form><div class="banner ${key}">${tile(key)}</div>
@@ -346,7 +370,7 @@ function create(key, cfg, index = -1) {
       returnEditor = null
       beginPractice(key, cfg, false)
     }
-  modal.querySelector('[data-action=custom]').onclick = () => editor(key, cfg, { index })
+  modal.querySelector('[data-action=custom]').onclick = () => editor(key, cfg, from)
 }
 function join(code = '') {
   show(
@@ -367,11 +391,15 @@ const sameRoom = () => {
 function editor(key, cfg, from = {}) {
   const here = sameRoom()
   const reopen = (draft) => here() && editor(key, draft.cfg, draft)
+  const remember = (draft) => {
+    if (practice) returnEditor = () => reopen(draft)
+  }
   studio(modal, cfg, {
     ...from,
     model: presets[key],
     toast,
-    play(next, index) {
+    remember,
+    play(next, place) {
       if (room) return send({ op: 'config', key, cfg: next })
       clearTimeout(robotTimer)
       practice = null
@@ -379,20 +407,19 @@ function editor(key, cfg, from = {}) {
       selected = []
       history.replaceState(null, '', '/')
       home()
-      create(key, next, index)
+      create(key, next, place)
     },
-    save(next, index) {
-      const title = index < 0 && next.title === presets[key]?.title ? versionOf(next.title) : next.title
-      const i = keepGame({ key, cfg: { ...next, title } }, index)
-      if (i < 0) return null
-      if (!room) saved = true
-      return { index: i, title: library[i].cfg.title }
+    save(next, id) {
+      const title = !id && next.title === presets[key]?.title ? versionOf(next.title) : next.title
+      const kept = keepGame({ key, cfg: { ...next, title } }, id)
+      if (kept && !room) saved = true
+      return kept
     },
     trial: room
       ? null
       : (next, draft) => {
-          returnEditor = () => reopen(draft)
           beginPractice(key, next, false)
+          remember(draft)
         },
     exit(draft) {
       modal.close()
@@ -412,11 +439,10 @@ function editor(key, cfg, from = {}) {
         back()
       })
     },
-    forget(index, back) {
-      const game = library[index]
-      if (!storeGames(library.toSpliced(index, 1))) return false
-      const undo = () => storeGames(library.toSpliced(index, 0, game)) && back(index)
-      toast('« ' + game.cfg.title + ' » supprimé de Mes jeux.', undo)
+    forget(id, back) {
+      const restore = dropGame(id)
+      if (!restore) return false
+      toast('Jeu supprimé de Mes jeux.', () => restore() && back(id))
       return true
     },
   })
@@ -725,7 +751,13 @@ function connect() {
         leaveTable()
       }
       const fresh = !!room && room.phase !== 'playing' && next.phase === 'playing'
-      if (!room || room.phase !== next.phase || (pending && room.revision !== next.revision)) {
+      // Somebody else's news must not close the workshop while its game is on its way.
+      const settled =
+        pending &&
+        room &&
+        room.revision !== next.revision &&
+        (JSON.stringify(next.cfg) !== JSON.stringify(room.cfg) || JSON.stringify(next.cfg) === pending)
+      if (!room || room.phase !== next.phase || settled) {
         modal.close()
         pending = false
         selected = []
@@ -747,9 +779,11 @@ function connect() {
   }
 }
 function send(msg) {
-  if (ws.readyState !== WebSocket.OPEN)
+  if (ws.readyState !== WebSocket.OPEN) {
+    if (room) lobby?.update(room)
     return toast('Connexion au serveur en cours. Réessaie dans un instant.')
-  if (msg.op === 'config') pending = true
+  }
+  if (msg.op === 'config') pending = JSON.stringify(msg.cfg)
   ws.send(JSON.stringify({ ...msg, revision: room?.revision }))
 }
 const act = (action, extra = {}) =>
@@ -867,15 +901,16 @@ document.addEventListener('click', async (e) => {
       })
       return
     case 'game':
-      return create(games()[i].key, games()[i].cfg, saved ? i : -1)
+      return create(games()[i].key, games()[i].cfg, { id: games()[i].id })
     case 'edit':
-      return editor(library[i].key, library[i].cfg, { index: i })
+      return editor(library[i].key, library[i].cfg, { id: library[i].id })
     case 'delete': {
-      const game = library[i]
-      if (!storeGames(library.toSpliced(i, 1))) return
+      const { id, cfg } = library[i]
+      const restore = dropGame(id)
+      if (!restore) return
       home()
-      return toast('« ' + game.cfg.title + ' » supprimé.', () => {
-        if (storeGames(library.toSpliced(i, 0, game)) && saved && !room) home()
+      return toast('« ' + cfg.title + ' » supprimé.', () => {
+        if (restore() && saved && !room) home()
       })
     }
     case 'undo': {
@@ -894,9 +929,11 @@ document.addEventListener('click', async (e) => {
         home()
       })
     case 'keep': {
-      const k = keepGame(room)
-      return k < 0 || toast('« ' + library[k].cfg.title + ' » ajouté à Mes jeux.')
+      const kept = keepGame(room)
+      return kept && toast('« ' + kept.cfg.title + ' » ajouté à Mes jeux.')
     }
+    case 'share':
+      return download(room)
     case 'copy': {
       const url = location.origin + '/?salon=' + room.code
       try {
@@ -912,9 +949,14 @@ document.addEventListener('click', async (e) => {
       const { cfg, key, phase } = room
       if (isHost() && phase === 'lobby')
         return editor(key, cfg, {
-          index: library.findIndex((g) => JSON.stringify(g.cfg) === JSON.stringify(cfg)),
+          id: library.find((g) => JSON.stringify(g.cfg) === JSON.stringify(cfg))?.id,
         })
-      return show(esc(cfg.title), ruleBook(cfg) + btn('keep', icon('save') + 'Garder ce jeu', 'soft'))
+      return show(
+        esc(cfg.title),
+        ruleBook(cfg) +
+          btn('keep', icon('save') + 'Garder ce jeu', 'soft') +
+          btn('share', 'Exporter', 'soft'),
+      )
     }
     case 'exit':
       return confirmAction(

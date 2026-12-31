@@ -195,6 +195,121 @@ async function edit() {
   await p.close()
 }
 
+// Whatever way the workshop is left, the last draft is the one found again.
+async function trials() {
+  const p = await page(1280, 860)
+  const hand = async (n) => {
+    await cmd(p, 'tab:setup')
+    await p.fill('[name=hand]', String(n))
+  }
+  await open(p, 2)
+  await hand(8)
+  await cmd(p, 'test')
+  await p.locator('.studio').waitFor({ state: 'hidden' })
+  await action(p, 'work')
+  await hand(11)
+  await cmd(p, 'save')
+  await toast(p, 'Enregistré')
+  await cmd(p, 'exit')
+  await action(p, 'work')
+  await cmd(p, 'tab:setup')
+  assert.equal(await p.inputValue('[name=hand]'), '11')
+  await hand(10)
+  await cmd(p, 'save')
+  await toast(p, 'Enregistré')
+  assert.deepEqual(
+    (await stored(p)).map((c) => c.hand),
+    [10],
+  )
+
+  // Playing with unsaved changes never claims that they are saved.
+  await hand(9)
+  await cmd(p, 'play')
+  await action(p, 'custom')
+  await p.locator('.game-name').getByText('Modifié').waitFor()
+  await cmd(p, 'save')
+  await toast(p, 'Enregistré')
+  assert.deepEqual(
+    (await stored(p)).map((c) => c.hand),
+    [9],
+  )
+  await p.close()
+}
+async function model() {
+  const p = await page(1280, 860)
+  // Hands can be shared as soon as a team format is possible, even if solo comes first.
+  await open(p, 2)
+  await cmd(p, 'table')
+  await p.check('[name=shareHands]')
+  assert.equal(await p.locator('.diagnostic').innerText(), '')
+  await cmd(p, 'save')
+  await toast(p, 'Enregistré')
+  assert.equal((await stored(p))[0].shareHands, true)
+  for (const m of ['solo', '2v2', '3v3', '2v2v2', '2v2v2v2'])
+    await p.uncheck('[name="format-' + m + '"]')
+  await cmd(p, 'menu')
+  await cmd(p, 'model')
+  assert.equal(await p.locator('.diagnostic').innerText(), '')
+  await cmd(p, 'table')
+  assert.equal(await p.isChecked('[name=shareHands]'), false)
+  // Formats hidden by the player limit are not refused for all that.
+  await p.fill('[name=max]', '5')
+  await p.uncheck('[name="format-2v2"]')
+  await p.fill('[name=max]', '8')
+  assert.ok(await p.isChecked('[name="format-3v3"]'))
+  await cmd(p, 'save')
+
+  // The back gesture of a phone closes one thing at a time and keeps the draft.
+  await p.evaluate(() => document.querySelector('dialog').requestClose())
+  assert.equal(await p.locator('.drawer').count(), 0)
+  await cmd(p, 'tab:setup')
+  await p.fill('[name=hand]', '9')
+  await p.evaluate(() => document.querySelector('dialog').requestClose())
+  await action(p, 'undo')
+  assert.equal(
+    await p
+      .inputValue('[name=hand]')
+      .catch(() => cmd(p, 'tab:setup').then(() => p.inputValue('[name=hand]'))),
+    '9',
+  )
+  await cmd(p, 'exit')
+
+  // A price being typed is wrong for a moment: the draft still comes back.
+  await open(
+    p,
+    await p.evaluate(async () => {
+      const { presets } = await import('/games.js')
+      const i = Object.keys(presets).indexOf('tarot')
+      return i < 4 ? i : i + 1
+    }),
+  )
+  await cmd(p, 'tab:contracts')
+  await p.fill('[name="prices.0.points"]', '1.25')
+  await cmd(p, 'exit')
+  await action(p, 'undo')
+  await p.locator('.studio .diagnostic').getByText('Barème invalide', { exact: false }).waitFor()
+  await cmd(p, 'tab:contracts')
+  assert.equal(await p.inputValue('[name="prices.0.points"]'), '1.25')
+  await p.fill('[name="prices.0.points"]', '')
+  await cmd(p, 'menu')
+  await cmd(p, 'model')
+  assert.equal(await p.locator('.diagnostic').innerText(), '')
+  await action(p, 'undo')
+  await p.locator('.diagnostic').getByText('Barème invalide', { exact: false }).waitFor()
+  await cmd(p, 'menu')
+  await cmd(p, 'model')
+
+  await cmd(p, 'tab:deck')
+  await cmd(p, 'tab:action')
+  await p.fill('[name="draft.name"]', 'Feu')
+  await cmd(p, 'make')
+  await cmd(p, 'menu')
+  await cmd(p, 'model')
+  await cmd(p, 'tab:deck')
+  await p.locator('.deck-sample').getByText('78 cartes', { exact: false }).waitFor()
+  await p.close()
+}
+
 async function phases() {
   const p = await page(1280, 860)
   await open(p, 4)
@@ -301,7 +416,16 @@ async function sizes() {
 }
 
 try {
-  const jobs = [untouched(0, 6), untouched(6, 12), untouched(12, 17), edit(), phases(), sizes()]
+  const jobs = [
+    untouched(0, 6),
+    untouched(6, 12),
+    untouched(12, 17),
+    edit(),
+    trials(),
+    model(),
+    phases(),
+    sizes(),
+  ]
   const failed = (await Promise.allSettled(jobs)).filter((r) => r.reason).map((r) => r.reason)
   if (failed.length) throw Error(failed.map((e) => e.stack).join('\n\n'))
   console.log('OK : carte des règles, modèles intacts, saisie, phases, import, annulations et tailles.')

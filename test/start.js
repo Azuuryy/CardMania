@@ -17,7 +17,8 @@ export async function start() {
   return {
     url,
     async page(width, height, options = {}) {
-      const p = await browser.newPage({ viewport: { width, height }, ...options })
+      const context = await browser.newContext({ viewport: { width, height }, ...options })
+      const p = await context.newPage()
       p.setDefaultTimeout(process.env.CI ? 12000 : 4500)
       p.on('pageerror', (err) => errors.push(err.message))
       await p.goto(url)
