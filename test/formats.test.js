@@ -17,7 +17,8 @@ test('Les robots terminent les donnes de plis, de groupes et de mises', () => {
     const r = game(key, settings(key).max)
     for (let i = 0; i < 500 && r.phase === 'playing'; i++) botMove(r)
     assert.equal(r.phase, 'finished', key)
-    assert.ok(r.result, key)
+    // Emptying one's hand names the winner without any other sentence.
+    assert.ok(r.winner || r.result, key)
     if (key === 'belote')
       assert.equal(
         r.players.reduce((n, p) => p.points + n, 0),
