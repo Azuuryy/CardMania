@@ -6,6 +6,7 @@ import {
   distributeTeams,
   sharedHand,
   required,
+  spaces,
 } from './public/teams.js'
 import { canBot } from './public/rules.js'
 import { callOptions } from './game.js'
@@ -27,6 +28,8 @@ const files = {
   '/scene/effects.js': ['public/scene/effects.js', 'text/javascript'],
   '/gamefile.js': ['public/gamefile.js', 'text/javascript'],
   '/importer.js': ['public/importer.js', 'text/javascript'],
+  '/lobby.css': ['public/lobby.css', 'text/css'],
+  '/scene/lobby.js': ['public/scene/lobby.js', 'text/javascript'],
   '/teams.js': ['public/teams.js', 'text/javascript'],
   '/play.css': ['public/play.css', 'text/css'],
   '/policy.js': ['public/policy.js', 'text/javascript'],
@@ -289,7 +292,9 @@ wss.on('connection', (ws, req) => {
               const names = ['Pico', 'Mochi', 'Nova', 'Kiwi', 'Cosmo', 'Milo', 'Zig']
               const name = names.find((n) => !r.players.some((q) => q.bot && q.name === n))
               const bot = { name, avatar: r.players.length % 6, bot: true, hand: [] }
+              const free = spaces(r)[m.team]
               joinTeam(r, bot)
+              if (Number.isInteger(m.team) && free > 0) bot.team = m.team
               r.players.push(bot)
             } else if (op === 'remove') {
               const target = r.players[m.index]

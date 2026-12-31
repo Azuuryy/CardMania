@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict'
+import { start, action, submit } from './start.js'
+import { pack } from '../public/gamefile.js'
+import { presets } from '../public/games.js'
+
+const { page, stop } = await start()
+// Reports every failing scenario, not only the first.
+async function every(list) {
+  const failed = (await Promise.allSettled(list)).filter((r) => r.reason).map((r) => r.reason)
+  if (failed.length > 1) throw Error(failed.map((e) => e.stack || e.message).join('\n\n'))
+  if (failed.length) throw failed[0]
+}
+const names = (p) => p.locator('.seat strong').allInnerTexts()
+const seats = (p, n) =>
+  p.waitForFunction((n) => document.querySelectorAll('.lobby .seat').length === n, n, { polling: 50 })
+const status = (p, text) => p.locator('.lobby [role=status]').getByText(text).waitFor()
+async function open(key, size = [1280, 860], options) {
+  const p = await page(...size, options)
+  if (key) await p.locator('.tile.' + key).click()
+  else await action(p, 'create')
+  await p.fill('dialog [name=name]', 'Hôte')
+  await submit(p)
+  await p.locator('.lobby').waitFor()
+  return p
+}
+async function join(host, name, size = [390, 844], options) {
+  const p = await page(...size, options)
+  await p.goto(host.url())
+  await p.fill('dialog [name=name]', name)
+  await submit(p)
+  await p.locator('.lobby').waitFor()
+  return p
+}
+
+async function gather() {
+  const a = await open()
+  await a.getByRole('heading', { name: 'À quoi on joue ?' }).waitFor()
+  assert.equal(await a.locator('[data-action=start]').count(), 0)
+  assert.equal(await a.locator('.spot').count(), 2)
+  const b = await join(a, 'Léa <b>')
+  await seats(a, 2)
+  assert.deepEqual(await names(b), ['Léa <b> (toi)', 'Hôte'])
+  await status(b, 'L’hôte choisit le jeu.')
+  assert.equal(await b.locator('[data-action=choose], [data-action=start], #team-mode').count(), 0)
+
+  // Another tab's state must not close a menu or lose a message being written.
+  await a.locator('header [data-action=panel]').click()
+  await a.locator('#msg').pressSequentially('Un message long')
+  await b.locator('header [data-action=panel]').click()
+  await b.fill('#msg', 'Coucou')
+  await b.press('#msg', 'Enter')
+  await a.locator('.chat').getByText('Coucou').waitFor()
+  assert.equal(await a.inputValue('#msg'), 'Un message long')
+  assert.equal(await a.evaluate(() => document.activeElement.id), 'msg')
+  await a.locator('#panel [data-action=panel]').click()
+  await a.locator('.spot button').first().click()
+  await a.locator('.pop').getByText('Choisis un jeu', { exact: false }).waitFor()
+  await b.fill('#msg', 'Encore')
+  await b.press('#msg', 'Enter')
+  await a.locator('header .unread').waitFor()
+  assert.equal(await a.locator('.pop').count(), 1)
+  await a.keyboard.press('Escape')
+  assert.equal(await a.locator('.pop').count(), 0)
+  assert.ok(await a.evaluate(() => document.activeElement.closest('.spot')))
+  await b.locator('#panel [data-action=panel]').click()
+
+  // Game picker: my games first, then models; impossible ones say why.
+  await action(a, 'choose')
+  await action(a, 'import')
+  const limited = {
+    ...presets.prisme,
+    title: 'Duel maison',
+    teamFormats: ['solo', '2v2'],
+    teamFormat: 'solo',
+    shareHands: true,
+  }
+  await a.fill('dialog textarea', pack({ key: 'prisme', cfg: limited }))
+  await submit(a)
+  await a.locator('.picker .choice', { hasText: 'Duel maison' }).click()
+  await b.getByRole('heading', { name: 'Duel maison', level: 2 }).waitFor()
+  assert.deepEqual(await a.locator('#team-mode option').allInnerTexts(), ['Chacun pour soi', '2 v 2'])
+  await action(a, 'choose')
+  await a.locator('.picker [aria-current=true]').getByText('Duel maison').waitFor()
+  await a.keyboard.press('Escape')
+
+  // Robots, teams and swaps.
+  await a.locator('.spot button').click()
+  await action(a, 'bot')
+  await seats(b, 3)
+  await a.locator('#team-mode').selectOption('2v2')
+  await status(a, 'Il manque 1 joueur pour commencer.')
+  assert.ok(await a.locator('[data-action=start]').isDisabled())
+  assert.equal(await a.locator('.spot').count(), 1)
+  const team = (p, name) => p.locator('.seat', { hasText: name }).getAttribute('data-group')
+  assert.deepEqual([await team(a, 'Hôte'), await team(a, 'Léa')], ['0', '1'])
+  await a.locator('.seat', { hasText: 'Léa' }).locator('button').click()
+  await a.locator('.pop').getByRole('button', { name: 'Échanger avec Hôte', exact: false }).click()
+  await b.locator('.seat[data-group="0"]', { hasText: 'Léa' }).locator('strong').waitFor()
+  assert.equal(await team(a, 'Hôte'), '1')
+  // The guest may only move to a team with a free seat.
+  await b.locator('.spot button').click()
+  assert.equal(await b.locator('.pop [data-action^=bot]').count(), 0)
+  await b.locator('.pop').getByRole('button', { name: 'Venir ici' }).click()
+  await b.locator('.seat[data-group="1"]', { hasText: 'Léa' }).locator('strong').waitFor()
+  await a.locator('.spot button').click()
+  await action(a, 'bot-0')
+  await seats(a, 4)
+  assert.equal(await team(a, 'Mochi'), '0')
+  await a.locator('.seat', { hasText: 'Pico' }).locator('button').click()
+  await a.locator('.pop').getByRole('button', { name: 'Retirer' }).click()
+  await seats(a, 3)
+  await a.locator('#team-mode').selectOption('solo')
+  await status(a, '3 joueurs sur 8. Vous pouvez commencer.')
+
+  // Launch on the same page, then come back.
+  await a.evaluate(() => (window.same = true))
+  await action(a, 'start')
+  await a.locator('.hand-card').first().waitFor()
+  await b.locator('.hand-card').first().waitFor()
+  assert.ok(await a.evaluate(() => window.same && !document.querySelector('.lobby')))
+  await a.locator('header [data-action=panel]').click()
+  await action(a, 'reset')
+  await submit(a)
+  await seats(b, 3)
+  assert.equal(await b.locator('.scene').count(), 0)
+
+  // Somebody away blocks the launch and is named.
+  await b.close()
+  await status(a, 'Léa <b> est hors ligne.')
+  assert.ok(await a.locator('[data-action=start]').isDisabled())
+  await a.close()
+}
+
+async function human() {
+  const a = await open('kems')
+  await a.locator('.spot button').first().click()
+  assert.equal(await a.locator('.pop [data-action^=bot]').count(), 0)
+  await a.locator('.pop').getByText('Ce jeu se joue sans robot.').waitFor()
+  await a.close()
+}
+
+async function sizes() {
+  const long = { ...presets.prisme, title: 'Un titre vraiment très long pour un jeu' }
+  await every(
+    [
+      [1440, 900],
+      [768, 1024],
+      [390, 844],
+      [320, 568],
+      [844, 390],
+    ].map(async ([w, h]) => {
+      const p = await open('prisme', [w, h], { reducedMotion: 'reduce' })
+      await p.evaluate(() => localStorage.setItem('motionNotice', '1'))
+      const check = async (n) => {
+        await p.waitForTimeout(80)
+        const bad = await p.evaluate(() => {
+          const out = [],
+            view = document.querySelector('.lobby').getBoundingClientRect()
+          const shown = [
+            ...document.querySelectorAll('.lobby :is(button, select, .portrait, strong, h2)'),
+          ]
+          const boxes = shown
+            .filter((el) => el.checkVisibility())
+            .map((el) => [el, el.getBoundingClientRect()])
+          for (const [el, b] of boxes) {
+            const name = el.textContent.trim().slice(0, 20) || el.className
+            if (b.left < 0 || b.right > innerWidth || b.top < view.top || b.bottom > innerHeight)
+              out.push('hors écran : ' + name)
+            if (el.matches('button, select') && (b.width < 43.5 || b.height < 43.5))
+              out.push('petit : ' + name)
+          }
+          const tools = boxes.filter(([el]) => el.matches('.middle *, .foot *'))
+          for (const [el, a] of tools)
+            for (const [other, b] of boxes)
+              if (
+                !other.closest('.middle, .foot') &&
+                a.left < b.right - 1 &&
+                b.left < a.right - 1 &&
+                a.top < b.bottom - 1 &&
+                b.top < a.bottom - 1
+              )
+                out.push(el.textContent.trim().slice(0, 14) + ' touche ' + other.textContent.trim())
+          return out
+        })
+        await p.screenshot({ path: `.test-output/lobby-${w}-${n}.png` })
+        assert.deepEqual(bad, [], `${w}×${h}, ${n} joueurs`)
+      }
+      await check(1)
+      for (let n = 2; n <= 8; n++) {
+        await p.locator('.spot button').first().click()
+        await action(p, 'bot')
+        await seats(p, n)
+        if (n === 4) {
+          await p.locator('#team-mode').selectOption('2v2')
+          await p.locator('.seat[data-group="1"] button').first().waitFor()
+          await check('4-equipes')
+          await p.locator('#team-mode').selectOption('solo')
+          await p.locator('.spot button').first().waitFor()
+        }
+      }
+      await check(8)
+      await action(p, 'choose')
+      await p.locator('.picker').waitFor()
+      await p.screenshot({ path: `.test-output/lobby-${w}-jeux.png` })
+      await action(p, 'import')
+      await p.fill('dialog textarea', pack({ key: 'prisme', cfg: long }))
+      await submit(p)
+      await p.locator('.picker .choice', { hasText: long.title }).click()
+      await p.locator('h2:visible').getByText(long.title).last().waitFor()
+      await check('titre')
+      await p.close()
+    }),
+  )
+}
+async function glide() {
+  const p = await open('prisme', [1280, 860], { reducedMotion: 'no-preference' })
+  await p.locator('.spot button').first().click()
+  await action(p, 'bot')
+  await seats(p, 2)
+  await p.evaluate(() => {
+    const animate = Element.prototype.animate
+    window.moved = 0
+    Element.prototype.animate = function (...args) {
+      if (this.matches('.portrait')) window.moved++
+      return animate.apply(this, args)
+    }
+  })
+  await action(p, 'start')
+  await p.locator('.hand-card').first().waitFor()
+  assert.equal(await p.evaluate(() => window.moved), 2)
+  await p.close()
+}
+try {
+  await every([gather(), human(), sizes(), glide()])
+  console.log('OK : salon à table, menus, équipes, robots, hors ligne, tailles et lancement.')
+} finally {
+  await stop()
+}

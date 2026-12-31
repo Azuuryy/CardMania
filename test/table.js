@@ -57,8 +57,8 @@ async function room(key, sizes) {
     if (!i) await p.locator('.tile.' + key).click()
     else await p.goto(users[0].url())
     await submit(p)
-    await p.locator('.heading b').waitFor()
-    if (i) await users[0].locator('.seat').nth(i).waitFor()
+    await p.locator('header .code b').waitFor()
+    if (i) await users[0].locator('.seat strong').nth(i).waitFor()
     users.push(p)
   }
   await press(users[0], 'start')
@@ -266,13 +266,13 @@ async function game(key) {
   if (local) await press(p, 'try')
   else {
     await submit(p)
-    await p.locator('.heading b').waitFor()
+    await p.locator('header .code b').waitFor()
     const need = required(cfg) || cfg.min
     for (let i = 1; i < need; i++) {
       const q = await open(800, 600)
       await q.goto(p.url())
       await submit(q)
-      await p.locator('.seat').nth(i).waitFor()
+      await p.locator('.seat strong').nth(i).waitFor()
     }
     await press(p, 'start')
   }

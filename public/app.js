@@ -1,4 +1,4 @@
-import { minimum, limit, required, format, sizes, available, spaces, label } from './teams.js'
+import { limit, required, format, available } from './teams.js'
 import { ordered } from './desk.js'
 import { logo, icon, hero, tile, avatar, colors } from './art.js'
 import { presets, items, upgrade, blank } from './games.js'
@@ -7,6 +7,7 @@ import { studio } from './studio.js'
 import { ruleBook, toggleCard, sandbox, styles } from './table.js'
 import { esc, btn, appended } from './html.js'
 import { mount } from './scene/scene.js'
+import { mountLobby } from './scene/lobby.js'
 import { motion } from './scene/motion.js'
 import { audio } from './scene/effects.js'
 import { pack, freeTitle, fileName } from './gamefile.js'
@@ -27,6 +28,7 @@ const save = (key, v) => localStorage.setItem(key, JSON.stringify(v))
 let profile = read('profile', { name: 'Joueur' + Math.floor(100 + Math.random() * 900), avatar: 1 })
 let sound = read('sound', true),
   scene = null,
+  lobby = null,
   heard = [],
   unread = 0,
   library = read('games', []).map(({ key, cfg }) => ({ key, cfg: upgrade(key, cfg) })),
@@ -98,6 +100,7 @@ function download(game) {
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
+const versionOf = (title) => title.slice(0, 26) + ' (ma version)'
 async function copyGame(game) {
   try {
     await navigator.clipboard.writeText(pack(game))
@@ -115,8 +118,8 @@ function openImport(onGame) {
     toast('« ' + library[i].cfg.title + ' » ajouté à Mes jeux.')
   })
 }
-function show(title, html, form, wide = false) {
-  modal.className = wide ? 'wide' : ''
+function show(title, html, form, look = '') {
+  modal.className = look
   modal.innerHTML =
     `<div class="row"><h2 id="modal-title">${title}</h2>${tool('close', 'close', 'Fermer')}</div>` + html
   if (form)
@@ -274,36 +277,51 @@ function openSalon() {
   )
 }
 function choose(edit) {
-  const options = Object.keys(presets)
-    .map((key) => ({ key, cfg: presets[key] }))
-    .concat(edit ? [] : library)
-    .filter(
-      ({ cfg }) =>
-        edit || (limit(cfg) >= room.players.length && (canBot(cfg) || !room.players.some((p) => p.bot))),
-    )
+  const options = Object.entries(presets).map(([key, cfg]) => ({ key, cfg }))
   if (edit) options.splice(4, 0, { key: 'libre', cfg: blank })
+  else options.push(...library)
+  const why = (cfg) =>
+    edit
+      ? ''
+      : limit(cfg) < room.players.length
+        ? `${limit(cfg)} joueurs au plus`
+        : !canBot(cfg) && room.players.some((p) => p.bot)
+          ? 'Se joue sans robot'
+          : ''
+  const current = ({ key, cfg }) => !edit && key === room.key && cfg.title === room.cfg.title
+  const shelf = (from, to) =>
+    '<div class="shelf">' +
+    options
+      .slice(from, to)
+      .map(({ key, cfg }, i) =>
+        btn(
+          'pick-' + (from + i),
+          `<span class="art ${key}">${tile(key)}</span><span class="about"><strong>${esc(cfg.title)}</strong><small>${why(cfg) || meta(cfg)}</small></span>`,
+          'choice',
+          (why(cfg) ? 'disabled ' : '') + (current(options[from + i]) ? 'aria-current="true"' : ''),
+        ),
+      )
+      .join('') +
+    '</div>'
+  const models = edit ? options.length : Object.keys(presets).length
   show(
     edit ? 'Choisir un modèle' : 'Choisir un jeu',
-    `<p>${edit ? 'Adapte les cartes et les règles, puis enregistre ta variante.' : 'Jeux compatibles avec les participants du salon. Tu pourras ensuite modifier les règles.'}</p><div class="stack">` +
-      options
-        .map(({ key, cfg }, i) =>
-          btn(
-            'pick-' + i,
-            `<span class="mini ${key}">${tile(key)}</span><span>${esc(cfg.title)}<small>${meta(cfg)}</small></span>${icon('arrow')}`,
-            'choice',
-          ),
-        )
-        .join('') +
-      '</div>',
+    edit
+      ? '<p>Adapte les cartes et les règles, puis enregistre ta version. Le modèle reste intact.</p>' +
+          shelf(0, models)
+      : `<div class="row"><h3>Mes jeux</h3>${btn('import', icon('enter') + 'Importer', 'soft')}</div>
+        ${library.length ? shelf(models) : '<p>Tes jeux enregistrés ou importés apparaissent ici.</p>'}
+        <h3>Modèles</h3>${shelf(0, models)}`,
+    null,
+    'picker',
   )
-  modal.querySelectorAll('.choice').forEach(
-    (el, i) =>
-      (el.onclick = () => {
-        const { key, cfg } = options[i]
-        if (edit) editor(key, { ...cfg, title: cfg === blank ? 'Nouveau jeu' : 'Mon ' + cfg.title })
-        else send({ op: 'config', key, cfg })
-      }),
-  )
+  modal.querySelectorAll('.choice').forEach((el) => {
+    const { key, cfg } = options[el.dataset.action.split('-')[1]]
+    el.onclick = () => {
+      if (edit) editor(key, { ...cfg, title: cfg === blank ? 'Nouveau jeu' : versionOf(cfg.title) })
+      else send({ op: 'config', key, cfg })
+    }
+  })
 }
 function updateProfile(name, index = profile.avatar) {
   profile = { name: name.trim(), avatar: Number(index) }
@@ -397,10 +415,13 @@ function paintTable() {
   const root = $('#play')
   if (root) for (const name of Object.keys(styles)) root.classList.toggle(name, name === style)
 }
-function openTable() {
-  if (scene) return
+// The room and the round share one page: only the middle changes, never the conversation.
+function openPage() {
+  const fresh = Object.assign(document.createElement('section'), { id: 'play' })
+  if ($('.table-page'))
+    return $('#play') ? $('#play').replaceWith(fresh) : $('.table-page').prepend(fresh)
   $('main').innerHTML = `<div class="table-page">
-    <section id="play" class="scene"></section>
+    <section id="play"></section>
     <aside id="panel" class="panel" aria-label="Activité et discussion" hidden>
       <div class="row"><h3>Activité</h3>${tool('panel', 'close', 'Fermer le panneau')}</div>
       <div class="feed" aria-live="polite"></div>
@@ -411,16 +432,24 @@ function openTable() {
       <form id="chat"><input id="msg" aria-label="Message" maxlength="180" required placeholder="Écrire un message…" autocomplete="off" value="${esc(draft)}"><button class="tool send" aria-label="Envoyer le message">${icon('send')}</button></form>
       <div class="panel-end"></div>`
       }
-    </aside>
-    ${
-      motion.mode === 'system' && motion.systemReduced && !localStorage.getItem('motionNotice')
-        ? `<div class="notice" role="region" aria-label="Animations"><p>Ton système réduit les animations.</p>${btn('motion-full', 'Activer dans le jeu', 'main')}${btn('motion-system', 'Laisser ainsi')}</div>`
-        : ''
-    }</div>`
+    </aside></div>`
   document.body.classList.add('at-table')
   heard = room?.chat || []
   unread = 0
   if (!practice) bindChat()
+  paintTable()
+}
+function openTable() {
+  if (scene) return
+  const from = lobby?.leave()
+  lobby = null
+  openPage()
+  if (motion.mode === 'system' && motion.systemReduced && !localStorage.getItem('motionNotice'))
+    $('.table-page').insertAdjacentHTML(
+      'beforeend',
+      `<div class="notice" role="region" aria-label="Animations"><p>Ton système réduit les animations.</p>${btn('motion-full', 'Activer dans le jeu', 'main')}${btn('motion-system', 'Laisser ainsi')}</div>`,
+    )
+  $('#play').className = 'scene'
   scene = mount($('#play'), {
     act,
     toast,
@@ -434,11 +463,41 @@ function openTable() {
     },
   })
   paintTable()
+  return from
 }
-function leaveTable() {
+// Everybody slides from the lobby seat to the seat of the round.
+function glide(from) {
+  if (!from || !motion.full) return
+  room.players.forEach((p, i) => {
+    const node = $(`.chair[data-seat="${i}"] .portrait`),
+      was = from(p),
+      now = node?.getBoundingClientRect()
+    if (!was || !now?.width) return
+    const x = was.x + was.width / 2 - now.x - now.width / 2,
+      y = was.y + was.height / 2 - now.y - now.height / 2
+    node.animate(
+      [
+        { transform: `translate(${x}px, ${y}px) scale(${was.width / now.width})` },
+        { transform: 'none' },
+      ],
+      {
+        duration: 520,
+        easing: 'cubic-bezier(0.3, 1.2, 0.4, 1)',
+      },
+    )
+  })
+}
+function closeScene() {
   closeTable()
   scene?.destroy()
   scene = null
+  $('.notice')?.remove()
+}
+function leaveTable() {
+  closeScene()
+  lobby?.leave()
+  lobby = null
+  $('main').replaceChildren()
   document.body.classList.remove('at-table')
 }
 function write(node, html) {
@@ -458,7 +517,7 @@ function tableHeader(title, middle, end) {
   const news = practice ? 0 : unread
   write(
     $('header'),
-    `<div class="table-bar"><div class="where">${middle}<h2>${esc(title)}</h2></div><div class="end">${end}
+    `<div class="table-bar"><div class="where">${middle}<h2>${title}</h2></div><div class="end">${end}
     ${btn('panel', icon('chat') + (news > 0 ? '<b class="unread">' + news + '</b>' : ''), 'tool', `aria-expanded="${panelOpen()}" aria-controls="panel" aria-label="${practice ? 'Activité' : 'Discussion et activité'}${news > 0 ? ' · ' + news + ' non lu' + (news > 1 ? 's' : '') : ''}" title="${practice ? 'Activité' : 'Discussion'}"`)}
     ${tool('settings', 'gear', 'Paramètres')}${screenButton()}</div></div>`,
   )
@@ -481,7 +540,7 @@ function togglePanel() {
 }
 const practiceHeader = () =>
   tableHeader(
-    practice.r.cfg.title,
+    esc(practice.r.cfg.title),
     tool('stop', 'back', 'Accueil'),
     tool('restart', 'redo', practice.fixture ? 'Réinitialiser' : 'Redistribuer') +
       tool('book', 'help', 'Règles') +
@@ -489,15 +548,24 @@ const practiceHeader = () =>
   )
 const roomHeader = () =>
   tableHeader(
-    room.cfg.title,
+    room.phase === 'lobby'
+      ? 'Salon' + (room.cfg ? `<span class="title"> · ${esc(room.cfg.title)}</span>` : '')
+      : esc(room.cfg.title),
     btn(
       'exit',
       icon('back') + '<span>Quitter</span>',
       'tool leave',
       'aria-label="Quitter" title="Quitter"',
     ),
-    btn('copy', 'Salon <b>' + room.code + '</b>' + icon('copy'), 'code') +
-      tool('rules', 'help', 'Règles'),
+    room.phase === 'lobby'
+      ? btn(
+          'copy',
+          '<b>' + room.code + '</b>' + icon('copy') + '<span>Inviter</span>',
+          'code invite',
+          'aria-label="Copier le lien du salon ' + room.code + '"',
+        )
+      : btn('copy', 'Salon <b>' + room.code + '</b>' + icon('copy'), 'code') +
+          tool('rules', 'help', 'Règles'),
   )
 function renderPractice(fresh = false) {
   clearTimeout(robotTimer)
@@ -532,9 +600,8 @@ function practiceMove(move) {
     displayPlay()
   }
 }
-function renderTable(fresh, presenceOnly = false) {
-  openTable()
-  const { log, chat, code } = room
+function drawPanel() {
+  const { log, chat, code, phase } = room
   unread = panelOpen() ? 0 : unread + appended(heard, chat).length
   heard = chat
   roomHeader()
@@ -549,11 +616,16 @@ function renderTable(fresh, presenceOnly = false) {
   write(
     $('.panel-end'),
     btn('copy', 'Inviter · ' + code + icon('copy'), 'soft') +
-      (isHost() ? btn('reset', 'Retour au salon', 'soft') : ''),
+      (isHost() && phase !== 'lobby' ? btn('reset', 'Retour au salon', 'soft') : ''),
   )
+}
+function renderTable(fresh, presenceOnly = false) {
+  const from = openTable()
+  drawPanel()
   // Chat and connection changes carry the same revision as the last move.
   if (presenceOnly) scene.refreshSeats(room)
   else displayPlay(fresh)
+  glide(from)
 }
 function bindChat() {
   $('#msg').oninput = (e) => {
@@ -651,165 +723,22 @@ function send(msg) {
 const act = (action, extra = {}) =>
   practice ? practiceMove({ action, ...extra }) : send({ op: 'act', action, ...extra })
 const isHost = () => room.players[room.me].host
-function roster(r, seats) {
-  const { cfg, players, me } = r,
-    host = players[me].host
-  const plain = '<div class="seats">' + seats.join('') + '</div>'
-  if (!cfg) return plain
-  const free = spaces(r)
-  const options = Object.entries(available(cfg))
-    .map(
-      ([mode, text]) =>
-        '<option value="' +
-        mode +
-        '" ' +
-        (format(cfg) === mode ? 'selected' : '') +
-        ' ' +
-        (limit({ ...cfg, teamFormat: mode }) < players.length ? 'disabled' : '') +
-        '>' +
-        text +
-        '</option>',
-    )
-    .join('')
-  const bar =
-    '<div class="team-bar">' +
-    (host
-      ? '<label>Équipes <select id="team-mode">' + options + '</select></label>'
-      : '<strong>' +
-        format(cfg).replaceAll('v', ' v ').replace('solo', 'Chacun pour soi') +
-        '</strong>') +
-    (free.length
-      ? host
-        ? '<label><input id="team-share" type="checkbox" ' +
-          (cfg.shareHands ? 'checked' : '') +
-          '> Voir les cartes des coéquipiers</label>' +
-          btn('mix', icon('users') + ' Mélanger', 'soft')
-        : '<small>' +
-          (cfg.shareHands ? 'Mains visibles entre coéquipiers' : 'Mains privées') +
-          '</small>'
-      : '') +
-    '</div>'
-  if (!free.length) return bar + plain
-  function controls(p, i) {
-    if (!host && i !== me) return ''
-    const moves = free
-      .map((count, t) =>
-        t !== p.team && count ? '<option value="' + t + '">Rejoindre · ' + label(t) + '</option>' : '',
-      )
-      .join('')
-    const swaps = host
-      ? players
-          .map((other, j) =>
-            other.team === p.team
-              ? ''
-              : '<option value="' +
-                other.team +
-                ':' +
-                j +
-                '">Échanger avec ' +
-                esc(other.name) +
-                ' · ' +
-                'ABCD'[other.team] +
-                '</option>',
-          )
-          .join('')
-      : ''
-    if (!moves && !swaps) return ''
-    return (
-      '<select aria-label="Déplacer ' +
-      esc(p.name) +
-      '" data-member="' +
-      i +
-      '"><option value="">Changer d’équipe</option>' +
-      moves +
-      swaps +
-      '</select>'
-    )
-  }
-  return (
-    bar +
-    '<div class="groups">' +
-    free
-      .map(
-        (empty, t) =>
-          '<section data-group="' +
-          t +
-          '"><h4>' +
-          label(t) +
-          '<small>' +
-          (sizes(cfg)[t] - empty) +
-          ' / ' +
-          sizes(cfg)[t] +
-          '</small></h4>' +
-          players
-            .map((p, i) =>
-              p.team === t ? '<div class="member">' + seats[i] + controls(p, i) + '</div>' : '',
-            )
-            .join('') +
-          '<div class="vacancy">Place libre</div>'.repeat(empty) +
-          '</section>',
-      )
-      .join('') +
-    '</div>'
-  )
-}
 document.addEventListener('change', ({ target: el }) => {
   if (room?.phase !== 'lobby') return
-  if (el.id === 'team-mode' || el.id === 'team-share') {
-    const cfg = { ...room.cfg }
-    if (el.id === 'team-share') cfg.shareHands = el.checked
-    else {
-      cfg.teamFormat = el.value
-      if (el.value === 'solo') cfg.shareHands = false
-    }
-    send({ op: 'config', key: room.key, cfg })
-  } else if (el.hasAttribute('data-member') && el.value) {
-    const [team, swap] = el.value.split(':').map(Number)
-    send({ op: 'team', index: +el.dataset.member, team, swap })
-  }
+  if (el.id !== 'team-mode') return
+  // The choice of the moment never erases what the rules allow.
+  const teamFormats = room.cfg.teamFormats || Object.keys(available(room.cfg))
+  send({ op: 'config', key: room.key, cfg: { ...room.cfg, teamFormats, teamFormat: el.value } })
 })
 function renderRoom(fresh = false) {
   if (room.phase !== 'lobby') return renderTable(fresh)
-  leaveTable()
-  header()
-  const { cfg, players, me, code, key, log, chat } = room
-  const host = isHost()
-  const focus = document.activeElement?.id === 'msg'
-  const seats = players.map(
-    (p, i) => `<div class="seat">
-    ${avatar(p.avatar)}<div><strong>${esc(p.name)}${i === me ? ' (toi)' : ''}</strong>
-    <small>${!p.online ? 'Hors ligne' : p.host ? 'Hôte' : p.bot ? 'Robot' : 'Invité'}</small></div>
-    ${p.bot && host ? tool('remove-' + i, 'close', 'Retirer le robot') : ''}</div>`,
-  )
-
-  $('main').innerHTML = `<div class="wrap room">
-    <div class="row heading"><h2>${cfg ? esc(cfg.title) : 'Salon privé'}</h2><div class="actions">${btn('copy', 'Salon <b>' + code + '</b>' + icon('copy'), 'soft')}
-      ${cfg ? btn('rules', icon('settings') + 'Règles', 'outline') : ''}</div></div>
-    <div class="board"><section class="surface">
-      <div class="salon-choice">
-          <div class="banner ${key || 'libre'}">${tile(key || 'libre')}</div>
-          <div><h3>${cfg ? esc(cfg.title) : 'À quoi on joue ?'}</h3>
-          <p>${cfg ? meta(cfg) : host ? 'Invite tes amis ou choisis un jeu pour commencer.' : 'L’hôte va choisir un jeu.'}</p>
-          ${host ? btn('choose', icon('cards') + (cfg ? 'Changer de jeu' : 'Choisir un jeu'), cfg ? 'soft' : 'primary') : ''}</div>
-        </div>
-      <div class="row"><h3>Joueurs · ${players.length}/${limit(cfg)}</h3>
-      ${host && cfg && canBot(cfg) && players.length < limit(cfg) ? btn('bot', icon('plus') + 'Robot', 'soft') : ''}</div>
-      ${roster(room, seats)}
-      <p>${!cfg ? '' : players.length < minimum(cfg) ? 'Il faut au moins ' + minimum(cfg) + ' joueurs pour commencer.' : host ? 'Tout le monde est là ?' : 'En attente du lancement par l’hôte.'}</p>
-      <div class="actions">${host && cfg ? btn('start', icon('play') + 'Lancer la partie', 'primary', players.length < minimum(cfg) || players.some((p) => !p.online) ? 'disabled' : '') : ''}${btn('copy', icon('copy') + 'Inviter par lien', 'outline')}</div>
-    </section>
-    <aside><h3>Activité</h3><div class="feed" aria-live="polite">${
-      log
-        .slice(-4)
-        .map((t) => '<p>' + esc(t) + '</p>')
-        .join('') || '<p>Salon ouvert · ' + code + '</p>'
-    }</div>
-      <h3>Discussion</h3><div class="chat" aria-live="polite">${chat.map((m) => `<p><b>${esc(m.name)}</b> ${esc(m.text)}</p>`).join('') || '<p>Aucun message.</p>'}</div>
-      <form id="chat"><input id="msg" aria-label="Message" maxlength="180" required placeholder="Écrire un message…" autocomplete="off" value="${esc(draft)}"><button class="tool send" aria-label="Envoyer le message">${icon('send')}</button></form>
-    </aside></div></div>`
-  $('.chat').scrollTop = $('.chat').scrollHeight
-  bindChat()
-  if (focus) $('#msg').focus({ preventScroll: true })
+  if (!lobby) {
+    closeScene()
+    openPage()
+    lobby = mountLobby($('#play'))
+  }
+  drawPanel()
+  lobby.update(room)
 }
 function confirmAction(title, text, label, fn) {
   show(title, `<form><p>${text}</p>${submit(label)}</form>`, () => {
@@ -928,6 +857,7 @@ document.addEventListener('click', async (e) => {
       return copyGame(library[i])
     case 'import':
       return openImport(() => {
+        if (room) return choose(false)
         modal.close()
         home()
       })
@@ -976,9 +906,14 @@ document.addEventListener('click', async (e) => {
       }
       return send({ op })
     case 'mix':
-    case 'bot':
     case 'remove':
       return send({ op, index: i })
+    case 'bot':
+      return send(n ? { op, team: i } : { op })
+    case 'team': {
+      const [, index, team, swap] = a.split('-').map(Number)
+      return send({ op, index, team, swap })
+    }
     case 'sort':
       ordering = ordering === n ? '' : n
       localStorage.setItem('handOrder', ordering)
@@ -1012,7 +947,7 @@ if (!sessionStorage.getItem('seat')) {
     const layout = params.get('atelier')
     if (['blocks', 'list', 'flow'].includes(layout)) {
       localStorage.setItem('layout', layout)
-      editor(practice.r.key, { ...practice.r.cfg, title: 'Mon ' + practice.r.cfg.title })
+      editor(practice.r.key, { ...practice.r.cfg, title: versionOf(practice.r.cfg.title) })
     }
   }
 }

@@ -431,7 +431,10 @@ export function validate(cfg) {
   }
   check(!needsTeams(cfg) || n, 'Ces règles nécessitent des équipes.')
   check(cfg.shareHands === undefined || typeof cfg.shareHands === 'boolean', 'Partage de main invalide.')
-  check(!cfg.shareHands || n, 'Choisis des équipes avant de partager les mains.')
+  check(
+    !cfg.shareHands || n || chosen?.some((v) => v !== 'solo'),
+    'Choisis des équipes avant de partager les mains.',
+  )
   if (n) {
     check(
       n >= cfg.min && n <= cfg.max,

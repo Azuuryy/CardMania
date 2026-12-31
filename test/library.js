@@ -26,7 +26,10 @@ try {
     mimeType: 'application/json',
     buffer: Buffer.alloc(70000, 'a'),
   })
-  await p.locator('dialog [role=alert]').getByText(/trop gros/).waitFor()
+  await p
+    .locator('dialog [role=alert]')
+    .getByText(/trop gros/)
+    .waitFor()
   await p.fill('dialog textarea', text)
   await submit(p)
   await p.locator('.entry').waitFor()
@@ -43,9 +46,9 @@ try {
   await p.locator('.entry').nth(1).waitFor()
   assert.deepEqual(await stored(p), ['Tilt <b>maison</b>', 'Tilt <b>maison</b> 2'])
 
-  const boxes = await p.locator('.entry > .row button').evaluateAll((all) =>
-    all.map((el) => el.getBoundingClientRect().toJSON()),
-  )
+  const boxes = await p
+    .locator('.entry > .row button')
+    .evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON()))
   for (const [i, a] of boxes.entries()) {
     assert.ok(a.height >= 44)
     for (const b of boxes.slice(i + 1))

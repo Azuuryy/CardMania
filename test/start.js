@@ -31,7 +31,11 @@ export async function start() {
     },
   }
 }
-export const action = (p, a) => p.locator('[data-action="' + a + '"]').first().click()
+export const action = (p, a) =>
+  p
+    .locator('[data-action="' + a + '"]')
+    .first()
+    .click()
 export const submit = (p) => p.locator('dialog button[type=submit]').click()
 export const fit = async (p) =>
   assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'débordement')
