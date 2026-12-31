@@ -9,6 +9,8 @@ import { esc, btn, appended } from './html.js'
 import { mount } from './scene/scene.js'
 import { motion } from './scene/motion.js'
 import { audio } from './scene/effects.js'
+import { pack, freeTitle, fileName } from './gamefile.js'
+import { importForm, bindImport } from './importer.js'
 let ordering = localStorage.getItem('handOrder') || ''
 let style = localStorage.getItem('tableTheme') || 'club',
   practice = null,
@@ -45,13 +47,16 @@ const tool = (action, symbol, title) =>
 const submit = (label, cls = 'primary') => `<button class="${cls}" type="submit">${label}</button>`
 const nameInput = () =>
   `<label>Pseudo<input name="name" maxlength="18" value="${esc(profile.name)}" required pattern=".*\\S.*"></label>`
-function toast(message) {
+let undo = null
+function toast(message, back) {
   const notice = $('#toast') || Object.assign(document.createElement('div'), { id: 'toast' })
   notice.setAttribute('role', 'status')
   ;(modal.open ? modal : document.body).append(notice)
   notice.textContent = message
+  undo = back
+  if (back) notice.insertAdjacentHTML('beforeend', btn('undo', 'Annuler'))
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => (notice.textContent = ''), 3500)
+  toastTimer = setTimeout(() => (notice.textContent = ''), back ? 8000 : 3500)
 }
 function clickSound(high = false) {
   if (!sound || !window.AudioContext) return
@@ -66,6 +71,49 @@ function clickSound(high = false) {
   tone.connect(gain).connect(ctx.destination)
   tone.start()
   tone.stop(t + 0.08)
+}
+// The list only changes once the browser has really stored it.
+function storeGames(next) {
+  try {
+    save('games', next)
+  } catch {
+    toast('Enregistrement impossible. Exporte le jeu pour ne pas le perdre.')
+    return false
+  }
+  library = next
+  return true
+}
+function keepGame({ key, cfg }, index = -1) {
+  if (index >= 0) return storeGames(library.with(index, { key, cfg })) ? index : -1
+  const title = freeTitle(
+    cfg.title,
+    library.map((g) => g.cfg.title),
+  )
+  return storeGames([...library, { key, cfg: { ...cfg, title } }]) ? library.length - 1 : -1
+}
+function download(game) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([pack(game)], { type: 'application/json' }))
+  link.download = fileName(game.cfg.title)
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+async function copyGame(game) {
+  try {
+    await navigator.clipboard.writeText(pack(game))
+    toast('Jeu copié. Colle-le dans un message.')
+  } catch {
+    toast('Copie refusée par le navigateur. Exporte plutôt un fichier.')
+  }
+}
+function openImport(onGame) {
+  show('Importer un jeu', importForm)
+  bindImport(modal.querySelector('form'), (game) => {
+    const i = keepGame(game)
+    if (i < 0) return
+    onGame(i)
+    toast('« ' + library[i].cfg.title + ' » ajouté à Mes jeux.')
+  })
 }
 function show(title, html, form, wide = false) {
   modal.className = wide ? 'wide' : ''
@@ -203,16 +251,16 @@ function home() {
     </section>`
     }
     <section class="catalog"><div class="row"><h2>${saved ? 'Mes jeux' : 'Choisir un jeu'}</h2>
-      <div class="actions">${btn('compare', 'Essayer', 'mobile-proto soft')}${btn('new', icon('plus') + 'Créer un jeu', 'soft')}</div></div>
+      <div class="actions">${saved ? btn('import', icon('enter') + 'Importer', 'soft') : btn('compare', 'Essayer', 'mobile-proto soft')}${btn('new', icon('plus') + 'Créer un jeu', 'soft')}</div></div>
       ${saved ? '' : '<div class="filters" aria-label="Filtrer les jeux">' + ['Tous', 'À deux', 'Avec robots', 'Sans robots', 'Jetons'].map((name, i) => btn('filter-' + i, name, '', 'aria-pressed="' + (i === 0) + '"')).join('') + '</div>'}
       <div class="tiles">${games()
         .map(
           ({ key, cfg }, i) => `<div class="entry">
         ${btn('game-' + i, `<strong>${esc(cfg.title)}</strong><small>${meta(cfg)}</small><b>${icon('arrow')}</b>${tile(key)}`, 'tile ' + key)}
-        ${saved ? `<div class="row">${btn('edit-' + i, icon('edit') + 'Modifier')}${btn('delete-' + i, 'Supprimer')}</div>` : ''}</div>`,
+        ${saved ? `<div class="row">${btn('edit-' + i, icon('edit') + 'Modifier')}${btn('export-' + i, 'Exporter')}${btn('text-' + i, 'Copier')}${btn('delete-' + i, 'Supprimer')}</div>` : ''}</div>`,
         )
         .join('')}</div>
-      ${saved && !library.length ? '<p class="empty">Tes variantes enregistrées sur ce navigateur apparaîtront ici. Crée un jeu à partir d’un modèle pour commencer.</p>' : ''}
+      ${saved && !library.length ? '<p class="empty">Tes variantes enregistrées sur ce navigateur apparaîtront ici. Crée un jeu à partir d’un modèle ou importe un fichier pour commencer.</p>' : ''}
     </section></div>`
 }
 function openSalon() {
@@ -302,9 +350,7 @@ function editor(key, cfg, target = 'save', index = -1) {
       return create(key, next)
     }
     if (target === 'room') return send({ op: 'config', key, cfg: next })
-    if (index >= 0) library[index] = { key, cfg: next }
-    else library.push({ key, cfg: next })
-    save('games', library)
+    if (keepGame({ key, cfg: next }, index) < 0) return
     saved = true
     modal.close()
     practice = null
@@ -863,12 +909,32 @@ document.addEventListener('click', async (e) => {
       return create(games()[i].key, games()[i].cfg)
     case 'edit':
       return editor(library[i].key, library[i].cfg, 'save', i)
-    case 'delete':
-      return confirmAction('Supprimer ce jeu ?', esc(library[i].cfg.title), 'Supprimer', () => {
-        library.splice(i, 1)
-        save('games', library)
+    case 'delete': {
+      const game = library[i]
+      if (!storeGames(library.toSpliced(i, 1))) return
+      home()
+      return toast('« ' + game.cfg.title + ' » supprimé.', () => {
+        if (storeGames(library.toSpliced(i, 0, game)) && saved && !room) home()
+      })
+    }
+    case 'undo': {
+      const back = undo
+      $('#toast').textContent = ''
+      return back?.()
+    }
+    case 'export':
+      return download(library[i])
+    case 'text':
+      return copyGame(library[i])
+    case 'import':
+      return openImport(() => {
+        modal.close()
         home()
       })
+    case 'keep': {
+      const k = keepGame(room)
+      return k < 0 || toast('« ' + library[k].cfg.title + ' » ajouté à Mes jeux.')
+    }
     case 'copy': {
       const url = location.origin + '/?salon=' + room.code
       try {
@@ -883,7 +949,7 @@ document.addEventListener('click', async (e) => {
     case 'rules': {
       const { cfg, key, phase } = room
       if (isHost() && phase === 'lobby') return editor(key, cfg, 'room')
-      return show(esc(cfg.title), ruleBook(cfg))
+      return show(esc(cfg.title), ruleBook(cfg) + btn('keep', icon('save') + 'Garder ce jeu', 'soft'))
     }
     case 'exit':
       return confirmAction(
