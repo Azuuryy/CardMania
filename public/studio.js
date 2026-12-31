@@ -1,5 +1,5 @@
-import { format, available, minimum, required } from './teams.js'
-import { syncLinks, bindDrag, moveRule } from './arrange.js'
+import { format, formats, available, possible, minimum, required, modeName } from './teams.js'
+import { syncLinks, moveRule } from './arrange.js'
 import { palette, paintAt, universal } from './policy.js'
 import { emblems, glyph } from './desk.js'
 import { workshop } from './workshop.js'
@@ -21,7 +21,8 @@ import {
   validate,
   canBot,
 } from './rules.js'
-import { summary } from './table.js'
+import { sentence, orderOf, zoneOf, zones, cardOf } from './rulemap.js'
+import { mapHtml, drawLinks, freeZones, sampleCard } from './mapview.js'
 import { esc } from './html.js'
 import { face } from './scene/faces.js'
 
@@ -37,25 +38,26 @@ const button = (cmd, label, cls = 'soft', title = '') =>
 const step = (type, index, kind = 'remove') =>
   button(kind + ':' + type + ':' + index, icon('close'), 'tool', 'Supprimer')
 const blankAction = () => ({ op: 'nextDraw', value: 2 })
-const blankRule = (cfg) => ({
+const blankRule = (cfg, zone = 'play') => ({
   name: 'Nouvelle règle',
-  on: 'play',
-  when: [{ test: 'value', value: items(cfg.ranks)[0] || '' }],
-  then: [blankAction(cfg)],
+  on: zone === 'end' ? 'play' : zone,
+  when:
+    {
+      guard: [{ test: 'count', value: 1 }],
+      play: [{ test: 'value', value: items(cfg.ranks)[0] || '' }],
+      end: [{ test: 'left', value: 0 }],
+    }[zone] || [],
+  then: { guard: [], play: [blankAction()], end: [{ op: 'win' }] }[zone] || [{ op: 'points', value: 1 }],
   off: false,
   any: false,
 })
-const labels = {
-  rules: 'Règles',
-  phases: 'Phases',
-  deck: 'Cartes',
-  action: 'Carte action',
-  setup: 'Partie',
-  contracts: 'Contrats',
-}
-const modes = { blocks: 'Blocs', list: 'Liste', flow: 'Flux' }
 const choices = (values) => Object.fromEntries(values.map((v) => [v, v]))
-export function studio(modal, initial, { label, commit, test, toast }) {
+// Links follow the size of the map: one observer for the whole page, moved to the studio in use.
+const watch = new ResizeObserver(([entry]) => drawLinks(entry.target))
+/* `host` is what the page offers: play, save, exit, exportGame, copyGame, importGame, forget, toast, and trial
+   when the game can be tried alone. `index` is the place in Mes jeux, or -1. `base` is the last saved state. */
+export function studio(modal, initial, { index = -1, base, model, ...host }) {
+  const { toast } = host
   const cfg = {
     teamFormat: format(initial),
     shareHands: false,
@@ -71,17 +73,22 @@ export function studio(modal, initial, { label, commit, test, toast }) {
   const linked = () => cfg.actionCards.filter((a) => !a.face || allRanks(cfg).includes(a.face))
   const output = () => {
     const result = structuredClone(cfg)
+    const modes = Object.keys(available(cfg))
+    if (modes.length && !modes.includes(cfg.teamFormat)) result.teamFormat = modes[0]
+    if (!modes.some((m) => m !== 'solo')) result.shareHands = false
     const allowed = priceOptions()
     result.points = items(result.points)
       .filter((term) => Object.hasOwn(allowed, term.split('=')[0]))
       .join(' ')
     return result
   }
-  const prices = [...parsePoints(cfg.points)].map(([key, v]) => ({
-    key,
-    points: v.points,
-    role: v.key ? '*' : v.protected ? '!' : '',
-  }))
+  const readPrices = () =>
+    [...parsePoints(cfg.points)].map(([key, v]) => ({
+      key,
+      points: v.points,
+      role: v.key ? '*' : v.protected ? '!' : '',
+    }))
+  const prices = readPrices()
   const updatePrices = () => {
     cfg.points = prices.map((p) => p.key + '=' + p.points + p.role).join(' ')
   }
@@ -93,16 +100,10 @@ export function studio(modal, initial, { label, commit, test, toast }) {
         (g) => items(g.ranks).map((value) => [g.symbol + value, g.symbol + ' ' + value]),
       ),
     ])
-  let tab = cfg.phases.length ? 'phases' : 'rules',
-    active = Math.max(
-      0,
-      cfg.rules.findIndex(
-        (r) => r.on === 'play' && r.when.some((v) => ['value', 'card'].includes(v.test)),
-      ),
-    ),
-    layout = localStorage.getItem('layout') || 'list'
-  if (!Object.hasOwn(modes, layout)) layout = 'blocks'
-  const rule = () => cfg.rules[active]
+  let tab = 'rules',
+    sel = null,
+    more = false
+  const rule = () => (sel?.type === 'rule' ? cfg.rules[sel.i] : null)
   const draft = {
     name: '',
     face: '',
@@ -130,7 +131,9 @@ export function studio(modal, initial, { label, commit, test, toast }) {
         ? val(path) || 'ordered'
         : path.endsWith('.icon')
           ? val(path) || ''
-          : val(path),
+          : path.endsWith('.if')
+            ? val(path) || 'always'
+            : val(path),
       a = `data-field="${path}" name="${path}" aria-label="${esc(name || (path === 'title' ? 'Nom du jeu' : { test: 'Condition', op: 'Action', value: 'Valeur', any: 'Combinaison des conditions' }[path.split('.').at(-1)] || path))}" ${attrs}`
     if (kind === 'toggle')
       return `<label class="toggle"><input type="checkbox" ${a} ${v ? 'checked' : ''}>${name}</label>`
@@ -146,35 +149,23 @@ export function studio(modal, initial, { label, commit, test, toast }) {
   const phaseOptions = () => Object.fromEntries(cfg.phases.map((p) => [p.id, p.name]))
   const pair = (...els) => '<div class="grid-fields">' + els.join('') + '</div>'
   const toggle = (k, n) => field(k, n, 'toggle')
-  function preview() {
-    const size = deckSize(cfg),
-      ranks = items(cfg.ranks),
+  function deckSample() {
+    const ranks = items(cfg.ranks),
       suits = items(cfg.suits)
-    const examples = [0, 1, 2]
-      .map((j) => {
-        const suit = [1, 0, 2][j] % Math.max(1, suits.length)
-        return face(
-          {
-            suit,
-            symbol: suits[suit] || '?',
-            value: ranks[[0, ranks.length - 2, Math.floor(ranks.length / 2)][j]] || ranks[0] || '?',
-          },
-          cfg,
-        )
-      })
-      .join('')
-    const issue = problem()
-    const paused = cfg.rules.filter((r) => r.detached).length
-    return `<div class="illustration"><div class="demo-cards">${examples}</div></div>
-     <div class="facts"><span>${icon('cards')}${size} cartes</span><span>${icon('users')}${required(cfg) || cfg.min + '–' + cfg.max} joueurs</span></div>
-     <div class="diagnostic ${issue || paused ? 'warn' : ''}" role="status">${icon(issue || paused ? 'help' : 'check')}<div>${esc(issue || (paused ? paused + (paused === 1 ? ' règle désactivée' : ' règles désactivées') + ' · carte retirée' : 'Configuration valide'))}</div></div>
-     ${test ? button('test', icon('play') + 'Tester la partie', 'outline test') : ''}`
+    const examples = [0, 1, 2].map((j) => {
+      const suit = [1, 0, 2][j] % Math.max(1, suits.length)
+      const value = ranks[[0, ranks.length - 2, Math.floor(ranks.length / 2)][j]] || ranks[0] || '?'
+      return face({ suit, symbol: suits[suit] || '?', value }, cfg)
+    })
+    return `<div class="demo-cards">${examples.join('')}</div><strong>${deckSize(cfg)} cartes dans le paquet</strong>`
   }
   function problem() {
+    if (cfg.teamFormats && !possible(cfg).some((m) => cfg.teamFormats.includes(m)))
+      return 'Autorise au moins un format de jeu possible avec ce nombre de joueurs.'
     try {
       validate(output())
       {
-        const n = minimum(cfg)
+        const n = minimum(output())
         const available = deckSize(cfg) - reserveSize(cfg, n) - Number(cfg.flip)
         if (available < n * (cfg.hand || 1)) return 'Paquet trop petit pour ' + n + ' joueurs.'
       }
@@ -182,16 +173,6 @@ export function studio(modal, initial, { label, commit, test, toast }) {
       return e.message
     }
     return ''
-  }
-  function row(r, i) {
-    const mark = universal(r) ? '∞' : cfg.rules.slice(0, i + 1).filter((t) => !universal(t)).length
-    return `<article data-rule="${i}" class="rule-row ${i === active ? 'open' : ''} ${r.off ? 'off' : ''}">
-    <div class="rule-line">
-     ${universal(r) ? '' : `<button class="grip" type="button" aria-label="Déplacer ${esc(r.name)}" title="Glisser ou utiliser les flèches" data-index="${i}">⠿</button>`}
-     <button type="button" data-cmd="pick:${i}" aria-expanded="${active === i}" class="rule-head">
-      <span class="rule-dot ${r.on}">${mark}</span><span><b>${esc(r.name || 'Sans titre')}</b><small>${r.detached ? 'Carte retirée · désactivée' : (r.scope === 'first' ? 'Prioritaire · ' : '') + summary(r, cfg)}</small></span>${icon('down')}</button>
-    </div>
-      ${layout !== 'list' && active === i ? detail(r) : ''}</article>`
   }
   function parts(r, group) {
     const isIf = group === 'when',
@@ -211,7 +192,7 @@ export function studio(modal, initial, { label, commit, test, toast }) {
         dict[key] = [name.replace('famille', 'couleur').replace('Famille', 'Couleur'), type]
     return r[group]
       .map((part, i) => {
-        const path = 'rules.' + active + '.' + group + '.' + i + '.',
+        const path = 'rules.' + sel.i + '.' + group + '.' + i + '.',
           kind = dict[part[key]][1]
         const param =
           kind === 'card'
@@ -230,34 +211,61 @@ export function studio(modal, initial, { label, commit, test, toast }) {
       })
       .join('')
   }
-  function detail(r) {
-    const path = 'rules.' + active + '.',
-      guard = r.on === 'guard'
-    return `<div class="rule-edit">
-  ${pair(field(path + 'name', 'Nom de la règle', 'text', 56), field(path + 'on', 'Quand', events))}
-  ${guard ? '' : field(path + 'scope', 'Ordre d’exécution', { ordered: 'Ordonnée · continuer', first: 'Prioritaire · arrêter après cette règle', global: 'Universelle · indépendante de l’ordre' })}
-  ${r.detached ? '<p role="status">Une carte liée a été retirée. Restaure-la ou sélectionne une autre cible pour réactiver cette règle.</p>' : ''}
-  ${r.on === 'play' && !r.when.some((v) => v.test === 'card') ? field(path + 'icon', 'Pictogramme de la carte', { '': 'Automatique', ...emblems }) : ''}
-  ${cfg.phases.length || r.phase ? field(path + 'phase', 'Pendant', { '': 'Toutes les phases', ...phaseOptions() }) : ''}
-  <section class="logic"><div class="row"><strong>${guard ? 'Autoriser si' : 'Si'}</strong>${field(path + 'any', '', { false: 'Toutes les conditions', true: 'Au moins une condition' })}</div>
-  ${parts(r, 'when') || '<small>À chaque déclenchement</small>'}
+  function ruleEditor(r) {
+    const path = 'rules.' + sel.i + '.',
+      guard = r.on === 'guard',
+      n = orderOf(cfg.rules, sel.i),
+      last = cfg.rules.filter((x) => !universal(x)).length
+    const shift = (cmd, name, blocked) =>
+      `<button type="button" class="key" data-cmd="${cmd}" ${blocked ? 'disabled' : ''}>${name}</button>`
+    return `${r.detached ? '<p class="alert">Une carte liée a été retirée. Restaure-la ou choisis une autre cible pour réactiver cette règle.</p>' : ''}
+  ${field(path + 'on', 'Quand', events)}
+  <section class="logic"><div class="row"><h3>${guard ? 'Autoriser si' : 'Si'}</h3>${r.when.length > 1 ? field(path + 'any', '', { false: 'Toutes les conditions', true: 'Au moins une condition' }) : ''}</div>
+  ${parts(r, 'when') || '<p>À chaque fois.</p>'}
   ${button('more:when', icon('plus') + 'Condition', 'add')}</section>
-  ${guard ? '<small>Chaque règle active « Avant de jouer » doit être respectée pour autoriser le coup.</small>' : `<section class="logic then"><strong>Alors</strong>${parts(r, 'then')}${button('more:then', icon('plus') + 'Action', 'add')}</section>`}
-  <div class="rule-tools">${toggle(path + 'off', 'Désactiver')}${universal(r) ? '' : button('up', '↑', 'tool', 'Monter') + button('down', '↓', 'tool', 'Descendre')}${button('clone', icon('copy'), 'tool', 'Dupliquer')}${button('delete', icon('close'), 'tool danger', 'Supprimer la règle')}</div>
-  </div>`
+  ${guard ? '<p>Toutes les limites actives doivent être respectées pour poser.</p>' : `<section class="logic then"><h3>Alors</h3>${parts(r, 'then')}${button('more:then', icon('plus') + 'Action', 'add')}</section>`}
+  <details ${more ? 'open' : ''}><summary>Plus d’options</summary><div class="options">
+  ${field(path + 'name', 'Nom de la règle', 'text', 56)}
+  ${guard ? '' : field(path + 'scope', 'Ordre d’exécution', { ordered: 'Dans l’ordre, puis continuer', first: 'Prioritaire : arrêter après cette règle', global: 'Universelle : hors de l’ordre' })}
+  ${cfg.phases.length || r.phase ? field(path + 'phase', 'Pendant', { '': 'Toutes les phases', ...phaseOptions() }) : ''}
+  ${r.on === 'play' && !r.when.some((v) => v.test === 'card') ? field(path + 'icon', 'Pictogramme de la carte', { '': 'Automatique', ...emblems }) : ''}
+  ${toggle(path + 'off', 'Désactiver cette règle')}</div></details>
+  <div class="keys">${n ? shift('up', 'Avancer', n === 1) + shift('down', 'Reculer', n === last) : ''}${button('clone', 'Dupliquer', 'key')}${button('delete', 'Supprimer', 'key')}</div>`
   }
-  function rules() {
-    const group = (global, title) => {
-      const rows = cfg.rules.map((r, i) => (universal(r) === global ? row(r, i) : '')).join('')
-      return rows ? `<div class="section-title">${title}</div>${rows}` : ''
-    }
-    return `<div class="row strip"><div class="layout">${Object.entries(modes)
-      .map(([m, name]) => button('layout:' + m, name, m === layout ? 'active' : ''))
-      .join('')}</div>
-   ${button('add', icon('plus') + 'Règle', 'soft')}</div>
-   <p class="policy-note">Les universelles s’appliquent ensemble avant les règles numérotées. Glisse la poignée pour modifier les priorités. Une règle prioritaire déclenchée arrête la suite.</p>
-   <div class="rule-list"><div class="rows">${group(true, 'Universelles') + group(false, 'Dans l’ordre') || '<div class="no-rules"><h3>Ta première règle</h3><p>Choisis un événement, une condition et ce qui se passe ensuite.</p>' + button('add', icon('plus') + 'Ajouter une règle') + '</div>'}</div>
-    ${layout === 'list' && rule() ? detail(rule()) : ''}</div>`
+  const teamOptions = () => {
+    const open = possible(cfg),
+      modes = available(cfg),
+      chosen = cfg.teamFormats || open
+    const seats = (m) => required({ teamFormat: m })
+    return `<fieldset><legend>Formats autorisés</legend>${['solo', ...formats]
+      .map((m) => {
+        const fits = open.includes(m)
+        const why = fits ? '' : m === 'solo' ? ' (ce jeu exige des équipes)' : ` (${seats(m)} joueurs)`
+        return `<label class="toggle"><input type="checkbox" name="format-${m}" data-format="${m}" ${fits && chosen.includes(m) ? 'checked' : ''} ${fits ? '' : 'disabled'}>${modeName(m)}${why}</label>`
+      })
+      .join('')}</fieldset>
+    ${Object.keys(modes).length > 1 ? `<label>Format proposé d’abord<select name="teamFormat" data-field="teamFormat">${options(modes, output().teamFormat)}</select></label><p>L’hôte peut choisir un autre format autorisé dans le salon.</p>` : ''}
+    ${Object.keys(modes).some((m) => m !== 'solo') ? toggle('shareHands', 'Voir les cartes de ses coéquipiers') + '<p>Les mains jouées à l’aveugle restent cachées. Les scores d’une équipe s’additionnent.</p>' : ''}`
+  }
+  const tableEditor = () => `${field('title', 'Nom du jeu', 'text', 40)}
+    ${pair(num('min', 'Joueurs min.', 8), num('max', 'Joueurs max.', 8))}
+    <div class="formats">${teamOptions()}</div>
+    ${toggle('turns', 'Jouer chacun son tour')}`
+  const heading = () =>
+    ({
+      table: () => 'Autour de la table',
+      rule: () => rule().name,
+      starter: () => 'Phases de jeu',
+      opening: () => 'Préparation',
+      phase: () => cfg.phases[sel.i].name,
+      move: () => cfg.phases[sel.i].moves[sel.j].name,
+    })[sel.type]() || 'Sans nom'
+  function drawer() {
+    const r = rule()
+    const picture = r && cardOf(r) && sampleCard(cardOf(r), cfg)
+    const body = { table: tableEditor, rule: () => ruleEditor(r), ...flow.editors }[sel.type](sel)
+    return `<button type="button" class="scrim" data-cmd="close" tabindex="-1" aria-label="Fermer l’éditeur"></button>
+    <aside class="drawer" aria-label="Modifier"><header>${picture ? `<span class="picture">${picture}</span>` : ''}<h2 tabindex="-1">${esc(heading())}</h2>${button('close', icon('close'), 'ghost', 'Fermer')}</header>${body}</aside>`
   }
   function actionRule(id) {
     const effect = { op: draft.effect }
@@ -291,7 +299,7 @@ export function studio(modal, initial, { label, commit, test, toast }) {
       type: a.neutral ? 'wild' : 'action',
     }
     const count = (a.neutral ? 1 : items(cfg.suits).length) * (a.copies || 0)
-    return `<div class="action-sample">${face(sample, temp)}<div><strong>${esc(a.name)}</strong><p>${a.face ? 'Effet sur les ' + esc(a.face) + ' du paquet' : count + ' exemplaire' + (count === 1 ? '' : 's') + ' · ' + (a.neutral ? 'Joker sans couleur' : cfg.colors ? 'Toutes les couleurs' : 'Toutes les familles')}</p><small>${summary(r, temp)}</small></div></div>`
+    return `<div class="action-sample">${face(sample, temp)}<div><strong>${esc(a.name)}</strong><p>${a.face ? 'Effet sur les ' + esc(a.face) + ' du paquet' : count + ' exemplaire' + (count === 1 ? '' : 's') + ' · ' + (a.neutral ? 'Joker sans couleur' : cfg.colors ? 'Toutes les couleurs' : 'Toutes les familles')}</p><small>${esc(sentence(r, temp).then)}</small></div></div>`
   }
   function action() {
     const ops = Object.fromEntries(
@@ -299,7 +307,7 @@ export function studio(modal, initial, { label, commit, test, toast }) {
         (k) => [k, actions[k]],
       ),
     )
-    return `<div class="sheet maker"><h3>Créer une carte action</h3>
+    return `<div class="sheet maker"><div class="row"><h3>Créer une carte action</h3>${button('tab:deck', icon('back') + 'Cartes')}</div>
       <div class="sample-wrap">${actionSample()}</div>
       ${pair(field('draft.name', 'Nom de l’action', 'text', 24, 'placeholder="Ex. Tempête"'), field('draft.effect', 'Après une pose', ops), actions[draft.effect][1] ? num('draft.amount', 'Quantité', 99) : '')}
       ${
@@ -321,7 +329,7 @@ export function studio(modal, initial, { label, commit, test, toast }) {
             `<button type="button" class="soft" data-cmd="symbol:${k}" title="${name}" aria-label="${name}" aria-pressed="${draft.icon === k}">${k ? glyph(k) : 'Auto'}</button>`,
         )
         .join('')}</div></div>
-      <small>La règle s’ajoute aux effets existants. Tu pourras la compléter dans « Règles ». Les phases personnalisées doivent déclencher une pose.</small>
+      <small>La règle s’ajoute à la carte des règles, où tu pourras la compléter. Avec des phases, un coup doit déclencher une pose.</small>
       ${button('make', icon('plus') + 'Ajouter au jeu', 'primary')}</div>`
   }
   function swatches() {
@@ -350,7 +358,7 @@ export function studio(modal, initial, { label, commit, test, toast }) {
       .join('')
   }
   function deck() {
-    return `<div class="sheet"><div class="row"><h3>Paquet de base</h3>${button('tab:action', glyph('zap') + 'Carte action')}</div>${field('ranks', cfg.colors ? 'Numéros ordinaires' : 'Valeurs, de la plus faible à la plus forte', 'text', 250)}
+    return `<div class="sheet"><div class="deck-sample">${deckSample()}</div><div class="row"><h3>Paquet de base</h3>${button('tab:action', glyph('zap') + 'Carte action')}</div>${field('ranks', cfg.colors ? 'Numéros ordinaires' : 'Valeurs, de la plus faible à la plus forte', 'text', 250)}
   <small>Sépare les éléments par des espaces. Retirer une valeur désactive les règles qui en dépendent.</small>
   ${pair(field('suits', cfg.colors ? 'Noms des couleurs' : 'Familles ou symboles', 'text', 100), num('copies', 'Exemplaires', 6))}
   ${toggle('colors', 'Jouer par couleur')}
@@ -374,18 +382,14 @@ export function studio(modal, initial, { label, commit, test, toast }) {
     ${num('limit', 'Valeur du seuil', 999)}
     <small>Une quantité liée au seuil change avec cette valeur. Les phases peuvent aussi la comparer au score, au total de la main ou au nombre de plis.</small>
     <h3>Distribution</h3>
-   ${pair(num('min', 'Joueurs min.', 8), num('max', 'Joueurs max.', 8))}
    ${pair(num('hand', 'Cartes par joueur', 50), num('tokens', 'Jetons par joueur', 9999))}
    <small>Avec 0 carte par joueur, tout le paquet est distribué après mise en réserve.</small>
    ${pair(num('reserve', 'Cartes en réserve', 30), num('reduceAt', 'Diviser par deux dès (joueurs)', 8))}
    ${num('exchange', 'Échanges selon le classement précédent', 5)}
    <small>0 désactive l’option. Avec 2, le premier et le dernier échangent deux cartes, le deuxième et l’avant-dernier une.</small>
-   <h3>Équipes</h3>
-   ${field('teamFormat', 'Format de jeu', available(cfg))}
-   ${required(cfg) ? toggle('shareHands', 'Voir les cartes de ses coéquipiers') + '<small>La victoire est collective. Les scores de chaque équipe s’additionnent. Les mains jouées à l’aveugle restent cachées.</small>' : ''}
    <h3>Déroulement</h3>${field('pass', 'Passer son tour', { none: 'Interdit', turn: 'Pour un tour', round: 'Jusqu’à la relance' })}
-   ${toggle('turns', 'Jouer à tour de rôle')}${toggle('flip', 'Retourner une première carte')}${toggle('replace', 'Remplacer la pile à chaque pose')}${toggle('draw', 'Autoriser la pioche')}${toggle('recycle', 'Recycler la défausse')}${toggle('collect', 'Laisser les joueurs ramasser les plis')}
-   ${field('notes', 'Consignes pour les joueurs', 'area', 900)}<small>Ce texte est informatif. Les phases et les règles de l’atelier gèrent les actions.</small></div>`
+   ${toggle('flip', 'Retourner une première carte')}${toggle('replace', 'Remplacer la pile à chaque pose')}${toggle('draw', 'Autoriser la pioche')}${toggle('recycle', 'Recycler la défausse')}${toggle('collect', 'Laisser les joueurs ramasser les plis')}
+   ${field('notes', 'Consignes pour les joueurs', 'area', 900)}<small>Ce texte est informatif. Les règles et les phases gèrent le jeu.</small></div>`
   }
   function contracts() {
     return `<div class="sheet"><div class="row"><h3>Enchères</h3>${button('more:auction', icon('plus') + 'Contrat')}</div>
@@ -407,268 +411,444 @@ export function studio(modal, initial, { label, commit, test, toast }) {
   ${pair(field('goals', 'Seuils pour 0, 1, 2… clés', 'text', 120), num('baseScore', 'Prime de contrat', 500))}
   <small>Ajoute l’action « Décompter les scores » pour terminer la manche avec ce barème.</small></div>`
   }
-  const flow = workshop(cfg, field, toast)
-  function reorder(from, to) {
-    active = moveRule(cfg.rules, from, to)
-    render()
-    const grip = modal.querySelector('.grip[data-index="' + active + '"]')
-    grip?.focus({ preventScroll: true })
-    grip?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  let notice = null
+  // Undo puts the element back without touching what changed since.
+  function removed(list, i, text) {
+    const { opening } = cfg
+    const [item] = list.splice(i, 1)
+    sel = null
+    notice = [
+      text,
+      () => {
+        list.splice(Math.min(i, list.length), 0, item)
+        if (list === cfg.phases && !cfg.opening.length) cfg.opening = opening
+        sel = null
+        render()
+      },
+    ]
   }
-  function render() {
+  const flow = workshop(cfg, field, { toast, removed })
+  const $ = (s) => modal.querySelector(s)
+  const state = () => JSON.stringify(output())
+  syncLinks(cfg)
+  base ??= state()
+  const untouched = JSON.stringify(initial) === JSON.stringify(model)
+  const dirty = () => state() !== base
+  const status = () =>
+    index >= 0
+      ? dirty()
+        ? 'Modifié, pas encore enregistré'
+        : 'Dans Mes jeux'
+      : untouched && !dirty()
+        ? 'Modèle CardMania'
+        : 'Ta version, pas encore enregistrée'
+  function bar() {
+    const wrong = problem() ? 'disabled' : ''
+    const key = (cmd, symbol, label, cls = '', off = '') =>
+      `<button type="button" class="key ${cls}" data-cmd="${cmd}" aria-label="${label}" title="${label}" ${off}>${icon(symbol)}<span>${label}</span></button>`
+    return `${button('exit', icon('back'), 'ghost', 'Fermer l’atelier')}
+    <div class="game-name"><h2 id="modal-title">${button('table', esc(cfg.title || 'Sans nom'), '', '')}</h2><small>${status()}</small></div>
+    <div class="keys">${host.trial ? key('test', 'users', 'Tester', 'trial', wrong) : ''}${key('play', 'play', 'Jouer avec', '', wrong)}${key('save', 'save', 'Enregistrer', 'main', wrong || (index >= 0 && !dirty() ? 'disabled' : ''))}
+    <button type="button" class="ghost dots" data-cmd="menu" aria-haspopup="true" aria-label="Exporter, importer et autres actions" title="Autres actions">•••</button></div>`
+  }
+  function diagnose() {
+    const el = $('.diagnostic'),
+      issue = problem(),
+      paused = cfg.rules.filter((r) => r.detached).length
+    const text =
+      issue ||
+      (paused
+        ? paused + (paused === 1 ? ' règle désactivée' : ' règles désactivées') + ' · carte retirée'
+        : '')
+    el.classList.toggle('warn', !!text)
+    if (el.textContent !== text) el.textContent = text
+  }
+  const tabs = () => ({
+    rules: cfg.phases.length ? 'Phases et règles' : 'Règles',
+    deck: 'Cartes',
+    setup: 'Partie',
+    contracts: 'Contrats',
+  })
+  // Rebuilds everything. Only for a click or a choice in a list: typing goes through refresh().
+  function render(focus) {
     syncLinks(cfg)
-    const scroll = modal.querySelector('.workspace')?.scrollTop || 0
-    modal.className = 'studio ' + layout
-    modal.innerHTML = `<form class="editor"><div class="studio-head">${button('exit', icon('back'), 'tool', 'Fermer l’atelier')}<h2 id="modal-title">Atelier</h2>
-  ${field('title', '', 'text', 40, 'placeholder="Nom du jeu"')}
-  <button type="submit" class="primary">${icon('check')}${label}</button></div>
-  <div class="editor-body"><div class="preview">${preview()}</div>
-  <div class="workspace"><div class="tabs">${Object.entries(labels)
-    .map(([key, title]) =>
-      button(
-        'tab:' + key,
-        title + (key === 'rules' ? ' <b>' + cfg.rules.length + '</b>' : ''),
-        tab === key ? 'active' : '',
-      ),
+    const active = modal.contains(document.activeElement) ? document.activeElement : null
+    focus ??= active?.name
+      ? `[name="${active.name}"]`
+      : active?.dataset.cmd
+        ? `[data-cmd="${active.dataset.cmd}"]`
+        : null
+    more = $('.drawer details')?.open ?? more
+    const places = ['.map', '.workspace', '.drawer', '.tabs'].map((s) => [
+      s,
+      $(s)?.scrollTop,
+      $(s)?.scrollLeft,
+    ])
+    const shown = tab === 'action' ? 'deck' : tab
+    const message = $('#toast')
+    modal.className = 'studio'
+    modal.innerHTML = `<form class="editor" novalidate><div class="studio-bar">${bar()}</div>
+  <p class="diagnostic" role="status"></p>
+  <div class="tabs">${Object.entries(tabs())
+    .map(
+      ([key, title]) =>
+        `<button type="button" data-cmd="tab:${key}" ${key === shown ? 'class="active" aria-current="true"' : ''}>${title}</button>`,
     )
     .join('')}</div>
-  ${{ rules, phases: flow.render, deck, action, setup, contracts }[tab]()}</div></div></form>`
-    const space = modal.querySelector('.workspace')
-    bindDrag(modal, reorder)
-    space.scrollTop = scroll
-    const tabs = space.querySelector('.tabs')
-    const selectedTab = tabs.querySelector('.active')
-    tabs.scrollLeft = selectedTab.offsetLeft - (tabs.clientWidth - selectedTab.offsetWidth) / 2
-    modal.querySelector('form').onsubmit = (e) => {
-      e.preventDefault()
-      if (draft.name.trim()) return toast('Clique sur « Ajouter au jeu » pour intégrer cette carte.')
-      if (problem()) return toast(problem())
-      commit(output())
+  <div class="editor-body">${
+    tab === 'rules'
+      ? `<div class="map">${mapHtml(cfg, sel)}</div>${sel ? drawer() : ''}`
+      : `<div class="workspace">${{ deck, action, setup, contracts }[tab]()}</div>`
+  }</div></form>`
+    for (const [s, top, left] of places)
+      if ($(s)) Object.assign($(s), { scrollTop: top || 0, scrollLeft: left || 0 })
+    if (message) modal.append(message)
+    diagnose()
+    watch.disconnect()
+    if ($('.map')) {
+      drawLinks($('.map'))
+      watch.observe($('.map'))
     }
-    modal.querySelector('form').oninput = (e) => {
-      const el = e.target,
-        path = el.dataset.field
-      if (el.classList.contains('find-op')) return flow.filter(el)
-      if (!path) return
-      const [obj, k] = lookup(path)
-      obj[k] =
-        el.type === 'checkbox'
-          ? el.checked
-          : el.type === 'number'
-            ? el.valueAsNumber
-            : k === 'any'
-              ? el.value === 'true'
-              : el.value
-      if (path.startsWith('draft.')) {
-        if (k === 'effect' || k === 'neutral' || k === 'face') {
-          render()
-          modal.querySelector('[name="' + path + '"]').focus({ preventScroll: true })
-        } else modal.querySelector('.sample-wrap').innerHTML = actionSample()
-        return
-      }
-      if (k === 'suits' && modal.querySelector('.swatches'))
-        modal.querySelector('.swatches').innerHTML = swatches()
-      if (path.startsWith('prices.')) updatePrices()
-      if (path.startsWith('phases.') && k === 'name') {
-        const selected = modal.querySelector(
-          path.includes('.moves.') ? '.move-tabs .active' : '.phase-nav .active span',
+    const form = $('form')
+    form.onsubmit = (e) => e.preventDefault()
+    form.oninput = input
+    form.onclick = click
+    if (focus) {
+      const target = $(focus)
+      const next = target && !target.disabled ? target : $('.drawer h2') || $('.tabs .active')
+      next.focus({ preventScroll: true })
+    }
+    if (notice) toast(...notice)
+    notice = null
+  }
+  // Typing never rebuilds the field in use, nor the button about to be clicked.
+  function refresh() {
+    syncLinks(cfg)
+    $('.studio-bar').innerHTML = bar()
+    diagnose()
+    if ($('.map')) {
+      $('.map').innerHTML = mapHtml(cfg, sel)
+      drawLinks($('.map'))
+    }
+    if ($('.drawer')) $('.drawer h2').textContent = heading()
+    if ($('.deck-sample')) $('.deck-sample').innerHTML = deckSample()
+  }
+  function open(next, focus = '.drawer h2') {
+    flow.cancel()
+    sel = next
+    render(focus)
+    $('.drawer').scrollTop = 0
+    $('.map [aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    $(focus)?.select?.()
+  }
+  function close() {
+    const back = {
+      rule: 'pick:' + sel.i,
+      phase: 'phase:' + sel.i,
+      move: 'move:' + sel.i + ':' + sel.j,
+    }[sel.type]
+    flow.cancel()
+    const target = `.map [data-cmd="${back || sel.type}"]`
+    sel = null
+    render(target)
+  }
+  function openMenu(from, list) {
+    const menu = document.createElement('div')
+    menu.className = 'more-menu'
+    menu.from = from.dataset.cmd
+    menu.innerHTML = list
+      .filter(Boolean)
+      .map(([cmd, symbol, label]) => button(cmd, icon(symbol) + esc(label), ''))
+      .join('')
+    const form = $('form')
+    form.append(menu)
+    const a = from.getBoundingClientRect(),
+      b = form.getBoundingClientRect()
+    const top = a.bottom - b.top + 8
+    menu.style.left = Math.max(8, Math.min(a.left - b.left, b.width - menu.offsetWidth - 8)) + 'px'
+    menu.style.top =
+      (top + menu.offsetHeight > b.height - 8
+        ? Math.max(8, a.top - b.top - menu.offsetHeight - 8)
+        : top) + 'px'
+    menu.querySelector('button').focus()
+  }
+  function input(e) {
+    const el = e.target,
+      path = el.dataset.field
+    if (el.classList.contains('find-op')) return flow.filter(el)
+    if (el.dataset.format) {
+      const chosen = new Set(cfg.teamFormats || possible(cfg))
+      chosen[el.checked ? 'add' : 'delete'](el.dataset.format)
+      cfg.teamFormats = ['solo', ...formats].filter((m) => chosen.has(m))
+      return render()
+    }
+    if (!path) return
+    const [obj, k] = lookup(path)
+    obj[k] =
+      el.type === 'checkbox'
+        ? el.checked
+        : el.type === 'number'
+          ? el.valueAsNumber
+          : k === 'any'
+            ? el.value === 'true'
+            : el.value
+    if (path.startsWith('draft.')) {
+      if (['effect', 'neutral', 'face'].includes(k)) render()
+      else $('.sample-wrap').innerHTML = actionSample()
+      return
+    }
+    if (k === 'suits' && $('.swatches')) $('.swatches').innerHTML = swatches()
+    if (path.startsWith('prices.')) updatePrices()
+    if (k === 'on') {
+      if (el.value === 'guard') {
+        obj.then = []
+        delete obj.scope
+        if (!obj.when.length) obj.when.push({ test: 'same' })
+      } else if (!obj.then.length) obj.then = [blankAction()]
+      for (const c of obj.when)
+        if (!testAllowed(obj.on, c.test)) {
+          c.test = 'left'
+          c.value = 0
+        }
+      for (const a of obj.then)
+        if (!actionAllowed(obj.on, a.op)) {
+          a.op = 'points'
+          a.value = 1
+        }
+    }
+    if (k === 'test' || k === 'op') {
+      delete obj.value
+      const type = (k === 'op' ? actions : tests)[obj[k]][1]
+      if (type)
+        obj.value =
+          type === 'card'
+            ? linked()[0]?.id || ''
+            : type === 'phase'
+              ? cfg.phases[0]?.id
+              : type === 'rank'
+                ? allRanks(cfg)[0]
+                : type === 'suit'
+                  ? allSuits(cfg)[0]
+                  : 1
+    }
+    if (k === 'colors') draft.face = ''
+    if (k === 'off') delete obj.detached
+    if (el.type === 'checkbox' || el.tagName === 'SELECT') return render()
+    if (['min', 'max'].includes(k)) $('.formats').innerHTML = teamOptions()
+    refresh()
+  }
+  function replace(next) {
+    for (const k of Object.keys(cfg)) delete cfg[k]
+    Object.assign(cfg, next)
+    prices.splice(0, prices.length, ...readPrices())
+    sel = null
+    render('[data-cmd=menu]')
+  }
+  function ready() {
+    const issue = draft.name.trim()
+      ? 'Ajoute la carte « ' + draft.name.trim() + ' » au jeu, ou efface son nom.'
+      : problem()
+    if (issue) toast(issue)
+    return !issue
+  }
+  // Everything needed to come back to this draft.
+  const pause = () => ({ cfg: { ...cfg, points: cfg.points.replaceAll('NaN', '0') }, index, base })
+  const leave = () => host.exit(dirty() ? pause() : null)
+  modal.onkeydown = (e) => {
+    if (e.key !== 'Escape') return
+    e.preventDefault()
+    const menu = $('.more-menu')
+    if (menu) {
+      menu.remove()
+      $(`[data-cmd="${menu.from}"]`)?.focus()
+    } else if (flow.choosing()) {
+      flow.cancel()
+      render('.drawer .add-op')
+    } else if (sel) close()
+    else leave()
+  }
+  function click(e) {
+    const el = e.target.closest('[data-cmd]'),
+      menu = $('.more-menu')
+    if (menu && (!el || !menu.contains(el))) menu.remove()
+    if (!el || (menu && menu.from === el.dataset.cmd)) return
+    menu?.remove()
+    const [cmd, arg, index2] = el.dataset.cmd.split(':'),
+      r = rule()
+    if (cmd === 'flow') {
+      const next = flow.click(arg, index2, sel, modal)
+      const edit = '.drawer label input'
+      if (!next) {
+        sel = null
+        render('.map button')
+      } else if (next !== sel)
+        open(
+          next,
+          ['phase', 'more', 'copy', 'duplicate'].includes(arg) ? edit : `[data-cmd="flow:${arg}"]`,
         )
-        if (selected) selected.textContent = el.value
-      }
-      if (k === 'on') {
-        if (el.value === 'guard') {
-          obj.then = []
-          if (!obj.when.length) obj.when.push({ test: 'same' })
-        } else if (!obj.then.length) obj.then = [blankAction(cfg)]
-        for (const c of obj.when)
-          if (!testAllowed(obj.on, c.test)) {
-            c.test = 'left'
-            c.value = 0
-          }
-        for (const a of obj.then)
-          if (!actionAllowed(obj.on, a.op)) {
-            a.op = 'points'
-            a.value = 1
-          }
-      }
-      if (k === 'test' || k === 'op') {
-        delete obj.value
-        const type = (k === 'op' ? actions : tests)[obj[k]][1]
-        if (type)
-          obj.value =
-            type === 'card'
-              ? linked()[0]?.id || ''
-              : type === 'phase'
-                ? cfg.phases[0]?.id
-                : type === 'rank'
-                  ? allRanks(cfg)[0]
-                  : type === 'suit'
-                    ? allSuits(cfg)[0]
-                    : 1
-      }
-      if (k === 'teamFormat' && cfg.teamFormat === 'solo') cfg.shareHands = false
-      if (['min', 'max'].includes(k)) {
-        const modes = modal.querySelector('[name="teamFormat"]')
-        if (modes) modes.innerHTML = options(available(cfg), cfg.teamFormat)
-      }
-      if (k === 'colors') draft.face = ''
-      if (k === 'off') delete obj.detached
-      if (k === 'on' && obj.on === 'guard') delete obj.scope
-      syncLinks(cfg)
-      if (
-        ['test', 'op', 'on', 'scope', 'colors', 'teamFormat'].includes(k) ||
-        (k === 'value' && el.tagName === 'SELECT')
-      ) {
-        render()
-        modal.querySelector('[data-field="' + path + '"]')?.focus({ preventScroll: true })
-      } else {
-        modal.querySelector('.preview').innerHTML = preview()
-        if (tab === 'rules' && rule()) {
-          const head = modal.querySelector('.open .rule-head')
-          if (head) {
-            head.querySelector('b').textContent = rule().name
-            head.querySelector('small').innerHTML = summary(rule(), cfg)
-            head.closest('article').classList.toggle('off', rule().off)
-          }
-        }
-      }
+      else render(arg === 'use' ? '.add-op' : flow.choosing() ? '.find-op' : undefined)
+      if (flow.choosing()) $('.palette').scrollIntoView({ block: 'nearest' })
+      return
     }
-    modal.querySelector('form').onclick = (e) => {
-      const el = e.target.closest('[data-cmd]')
-      if (!el) return
-      const [cmd, arg, index] = el.dataset.cmd.split(':'),
-        r = rule()
-      if (cmd === 'flow') {
-        flow.click(arg, index, modal)
-        render()
-        const target = modal.querySelector('.find-op')
-        if (target) {
-          target.focus({ preventScroll: true })
-          target.closest('.palette').scrollIntoView({ block: 'nearest' })
-        } else if (['phase', 'more', 'copy', 'duplicate'].includes(arg)) {
-          const edit = modal.querySelector(
-            ['more', 'copy'].includes(arg) ? '.move-panel input' : '.phase-head input',
-          )
-          edit?.select()
-        } else if (['button', 'select', 'import'].includes(arg))
-          modal.querySelector('.workspace').scrollTop = 0
-        else if (arg === 'use') modal.querySelector('.add-op')?.scrollIntoView({ block: 'nearest' })
+    switch (cmd) {
+      case 'exit':
+        return leave()
+      case 'close':
+        return close()
+      case 'table':
+        tab = 'rules'
+        return open({ type: 'table' })
+      case 'opening':
+      case 'starter':
+        return open({ type: cmd })
+      case 'phase':
+        return open({ type: 'phase', i: +arg })
+      case 'move':
+        return open({ type: 'move', i: +arg, j: +index2 })
+      case 'pick':
+        return open({ type: 'rule', i: +arg })
+      case 'linked':
+        tab = 'rules'
+        return open({ type: 'rule', i: +arg })
+      case 'moments':
+        return openMenu(
+          el,
+          freeZones(cfg).map((id) => ['add:' + id, 'plus', zones[id]]),
+        )
+      case 'add':
+        if (cfg.rules.length >= 32) return toast('Maximum 32 règles.')
+        cfg.rules.push(blankRule(cfg, arg))
+        return open({ type: 'rule', i: cfg.rules.length - 1 })
+      case 'menu':
+        return openMenu(el, [
+          host.trial && ['test', 'users', 'Tester avec des robots'],
+          ['export', 'arrow', 'Exporter un fichier'],
+          ['text', 'copy', 'Copier le jeu en texte'],
+          ['import', 'enter', 'Importer un jeu'],
+          model && ['model', 'redo', 'Revenir au modèle ' + model.title],
+          index >= 0 && ['forget', 'close', 'Supprimer de Mes jeux'],
+        ])
+      case 'play':
+        return ready() && host.play(output(), index)
+      case 'test':
+        if (!ready()) return
+        if (!canBot(cfg) && cfg.min > 1)
+          return toast('Ce format se joue entre amis. Crée un salon pour le tester à plusieurs.')
+        return host.trial(output(), pause())
+      case 'save': {
+        if (!ready()) return
+        const kept = host.save(output(), index)
+        if (!kept) return
+        index = kept.index
+        cfg.title = kept.title
+        base = state()
+        render('[data-cmd=menu]')
+        return toast('Enregistré dans Mes jeux.')
+      }
+      case 'export':
+        return ready() && host.exportGame(output())
+      case 'text':
+        return ready() && host.copyGame(output())
+      case 'import':
+        return host.importGame(pause())
+      case 'model': {
+        const before = { ...cfg }
+        replace({ ...cfg, teamFormats: undefined, ...structuredClone(model), title: cfg.title })
+        return toast('Règles du modèle rétablies.', () => replace(before))
+      }
+      case 'forget': {
+        const back = (i) => {
+          index = i
+          render()
+        }
+        if (!host.forget(index, back)) return
+        index = -1
+        return render('[data-cmd=menu]')
+      }
+      case 'symbol':
+        draft.icon = arg
+        modal
+          .querySelectorAll('.symbols button')
+          .forEach((b) => b.setAttribute('aria-pressed', String(b === el)))
+        $('.sample-wrap').innerHTML = actionSample()
         return
+      case 'resetPalette':
+        cfg.palette = [...palette]
+        break
+      case 'make': {
+        if (!draft.name.trim()) return toast('Donne un nom à cette action.')
+        const id =
+          'a-' + Array.from(crypto.getRandomValues(new Uint32Array(3)), (x) => x.toString(16)).join('-')
+        cfg.actionCards.push(newCard(id))
+        cfg.rules.push(actionRule(id))
+        const issue = problem()
+        if (issue) {
+          cfg.rules.pop()
+          cfg.actionCards.pop()
+          return toast(issue)
+        }
+        draft.name = ''
+        draft.face = ''
+        tab = 'rules'
+        return open({ type: 'rule', i: cfg.rules.length - 1 })
       }
-      switch (cmd) {
-        case 'symbol':
-          draft.icon = arg
-          modal
-            .querySelectorAll('.symbols button')
-            .forEach((b) => b.setAttribute('aria-pressed', String(b === el)))
-          modal.querySelector('.sample-wrap').innerHTML = actionSample()
-          return
-        case 'resetPalette':
-          cfg.palette = [...palette]
-          break
-        case 'linked':
-          tab = 'rules'
-          active = +arg
-          space.scrollTop = 0
-          break
-        case 'make': {
-          if (!draft.name.trim()) return toast('Donne un nom à cette action.')
-          const id =
-            'a-' +
-            Array.from(crypto.getRandomValues(new Uint32Array(3)), (x) => x.toString(16)).join('-')
-          cfg.actionCards.push(newCard(id))
-          cfg.rules.push(actionRule(id))
-          const issue = problem()
-          if (issue) {
-            cfg.rules.pop()
-            cfg.actionCards.pop()
-            return toast(issue)
-          }
-          active = cfg.rules.length - 1
-          draft.name = ''
-          draft.face = ''
-          tab = 'rules'
-          space.scrollTop = 0
-          break
-        }
-        case 'price': {
-          const k = ['*', ...Object.keys(priceOptions())].find((v) => !prices.some((p) => p.key === v))
-          if (!k) return toast('Toutes les cartes ont un barème.')
-          prices.push({ key: k, points: 1, role: '' })
-          updatePrices()
-          break
-        }
-        case 'erase':
-          prices.splice(+arg, 1)
-          updatePrices()
-          break
-        case 'exit':
-          return modal.close()
-        case 'tab':
-          flow.cancel()
-          tab = arg
-          space.scrollTop = 0
-          break
-        case 'layout':
-          layout = arg
-          localStorage.setItem('layout', arg)
-          if (active < 0) active = 0
-          break
-        case 'test': {
-          if (draft.name.trim())
-            return toast('Ajoute la carte au jeu ou efface sa valeur avant de tester.')
-          const issue = problem()
-          if (issue) return toast(issue)
-          if (!canBot(cfg) && cfg.min > 1)
-            return toast('Ce format se joue entre amis. Crée un salon pour le tester à plusieurs.')
-          return test(output())
-        }
-        case 'pick':
-          active = active === +arg && layout !== 'list' ? -1 : +arg
-          break
-        case 'add':
-          cfg.rules.push(blankRule(cfg))
-          active = cfg.rules.length - 1
-          break
-        case 'delete':
-          cfg.rules.splice(active, 1)
-          active = Math.max(0, active - 1)
-          break
-        case 'clone':
-          cfg.rules.splice(active + 1, 0, structuredClone(r))
-          active++
-          break
-        case 'not':
-          r.when[+arg].not = !r.when[+arg].not
-          break
-        case 'up':
-        case 'down': {
-          const slots = cfg.rules.map((r, i) => (universal(r) ? -1 : i)).filter((i) => i >= 0)
-          return reorder(active, slots[slots.indexOf(active) + (cmd === 'up' ? -1 : 1)])
-        }
-        case 'remove':
-          ;(cfg[arg] || r[arg]).splice(+index, 1)
-          break
-        case 'more': {
-          const entries = {
-            when: { test: testAllowed(r?.on, 'count') ? 'count' : 'left', value: 1 },
-            then: blankAction(cfg),
-            extras: { symbol: '✧', ranks: 'J', type: 'wild', copies: 1 },
-            auction: { name: 'Contrat', factor: 1, stock: 'take' },
-          }
-          const list = cfg[arg] || r[arg]
-          if (list.length >= 8) return toast('Maximum huit éléments.')
-          list.push(entries[arg])
-          break
-        }
+      case 'price': {
+        const k = ['*', ...Object.keys(priceOptions())].find((v) => !prices.some((p) => p.key === v))
+        if (!k) return toast('Toutes les cartes ont un barème.')
+        prices.push({ key: k, points: 1, role: '' })
+        updatePrices()
+        break
       }
-      render()
-      if (['pick', 'linked', 'make', 'add', 'clone', 'up', 'down', 'layout'].includes(cmd))
-        modal.querySelector('.open')?.scrollIntoView({ block: 'nearest' })
-      if (cmd === 'price')
-        [...modal.querySelectorAll('.price')].at(-1)?.scrollIntoView({ block: 'nearest' })
-      if (cmd === 'add') modal.querySelector('[name="rules.' + active + '.name"]')?.select()
+      case 'erase':
+        prices.splice(+arg, 1)
+        updatePrices()
+        break
+      case 'tab':
+        flow.cancel()
+        tab = arg
+        sel = null
+        render()
+        if ($('.workspace')) $('.workspace').scrollTop = 0
+        return
+      case 'delete':
+        removed(cfg.rules, sel.i, 'Règle supprimée.')
+        return render('.map button')
+      case 'clone':
+        if (cfg.rules.length >= 32) return toast('Maximum 32 règles.')
+        cfg.rules.splice(sel.i + 1, 0, {
+          ...structuredClone(r),
+          name: r.name.slice(0, 48) + ' (copie)',
+        })
+        return open({ type: 'rule', i: sel.i + 1 })
+      case 'not':
+        r.when[+arg].not = !r.when[+arg].not
+        break
+      case 'up':
+      case 'down': {
+        const slots = cfg.rules.map((r, i) => (universal(r) ? -1 : i)).filter((i) => i >= 0)
+        sel.i = moveRule(cfg.rules, sel.i, slots[slots.indexOf(sel.i) + (cmd === 'up' ? -1 : 1)])
+        break
+      }
+      case 'remove':
+        if (arg === 'actionCards') removed(cfg.actionCards, +index2, 'Carte action supprimée.')
+        else (cfg[arg] || r[arg]).splice(+index2, 1)
+        break
+      case 'more': {
+        const entries = {
+          when: { test: testAllowed(r?.on, 'count') ? 'count' : 'left', value: 1 },
+          then: blankAction(),
+          extras: { symbol: '✧', ranks: 'J', type: 'wild', copies: 1 },
+          auction: { name: 'Contrat', factor: 1, stock: 'take' },
+        }
+        const list = cfg[arg] || r[arg]
+        if (list.length >= 8) return toast('Maximum huit éléments.')
+        list.push(entries[arg])
+        break
+      }
     }
+    render()
+    if (cmd === 'price')
+      [...modal.querySelectorAll('.price')].at(-1)?.scrollIntoView({ block: 'nearest' })
   }
   render()
   if (!modal.open) modal.showModal()

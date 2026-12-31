@@ -3,13 +3,6 @@ svg.glyph {
   height: 20px;
   flex-shrink: 0;
 }
-.studio .tabs {
-  overflow-x: auto;
-  gap: clamp(12px, 1.4vw, 22px);
-}
-.studio .tabs button {
-  flex: none;
-}
 .studio .symbols {
   display: flex;
   flex-wrap: wrap;
@@ -18,8 +11,8 @@ svg.glyph {
 }
 .studio .symbols button {
   padding: 10px;
-  min-width: 43px;
-  min-height: 43px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 12px;
 }
 .symbols [aria-pressed='true'] {

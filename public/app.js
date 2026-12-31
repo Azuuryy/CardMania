@@ -50,13 +50,13 @@ const submit = (label, cls = 'primary') => `<button class="${cls}" type="submit"
 const nameInput = () =>
   `<label>Pseudo<input name="name" maxlength="18" value="${esc(profile.name)}" required pattern=".*\\S.*"></label>`
 let undo = null
-function toast(message, back) {
+function toast(message, back, label = 'Annuler') {
   const notice = $('#toast') || Object.assign(document.createElement('div'), { id: 'toast' })
   notice.setAttribute('role', 'status')
   ;(modal.open ? modal : document.body).append(notice)
   notice.textContent = message
   undo = back
-  if (back) notice.insertAdjacentHTML('beforeend', btn('undo', 'Annuler'))
+  if (back) notice.insertAdjacentHTML('beforeend', btn('undo', label))
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => (notice.textContent = ''), back ? 8000 : 3500)
 }
@@ -119,6 +119,7 @@ function openImport(onGame) {
   })
 }
 function show(title, html, form, look = '') {
+  modal.onkeydown = null
   modal.className = look
   modal.innerHTML =
     `<div class="row"><h2 id="modal-title">${title}</h2>${tool('close', 'close', 'Fermer')}</div>` + html
@@ -328,7 +329,7 @@ function updateProfile(name, index = profile.avatar) {
   save('profile', profile)
   header()
 }
-function create(key, cfg) {
+function create(key, cfg, index = -1) {
   show(
     esc(cfg.title),
     `<form><div class="banner ${key}">${tile(key)}</div>
@@ -345,7 +346,7 @@ function create(key, cfg) {
       returnEditor = null
       beginPractice(key, cfg, false)
     }
-  modal.querySelector('[data-action=custom]').onclick = () => editor(key, cfg, 'create')
+  modal.querySelector('[data-action=custom]').onclick = () => editor(key, cfg, { index })
 }
 function join(code = '') {
   show(
@@ -358,35 +359,66 @@ function join(code = '') {
     },
   )
 }
-function editor(key, cfg, target = 'save', index = -1) {
-  const commit = (next) => {
-    if (target === 'create') {
+const sameRoom = () => {
+  const code = room?.code
+  return () => room?.code === code
+}
+// `from` tells where the draft comes from: its place in Mes jeux and its last saved state.
+function editor(key, cfg, from = {}) {
+  const here = sameRoom()
+  const reopen = (draft) => here() && editor(key, draft.cfg, draft)
+  studio(modal, cfg, {
+    ...from,
+    model: presets[key],
+    toast,
+    play(next, index) {
+      if (room) return send({ op: 'config', key, cfg: next })
       clearTimeout(robotTimer)
       practice = null
+      returnEditor = null
       selected = []
+      history.replaceState(null, '', '/')
       home()
-      return create(key, next)
-    }
-    if (target === 'room') return send({ op: 'config', key, cfg: next })
-    if (keepGame({ key, cfg: next }, index) < 0) return
-    saved = true
-    modal.close()
-    practice = null
-    clearTimeout(robotTimer)
-    history.replaceState(null, '', '/')
-    home()
-  }
-  const test = room
-    ? null
-    : (next) => {
-        returnEditor = () => editor(key, next, target, index)
-        beginPractice(key, next, false)
-      }
-  studio(modal, cfg, {
-    commit,
-    test,
-    toast,
-    label: target === 'save' ? 'Enregistrer' : target === 'room' ? 'Appliquer' : 'Continuer',
+      create(key, next, index)
+    },
+    save(next, index) {
+      const title = index < 0 && next.title === presets[key]?.title ? versionOf(next.title) : next.title
+      const i = keepGame({ key, cfg: { ...next, title } }, index)
+      if (i < 0) return null
+      if (!room) saved = true
+      return { index: i, title: library[i].cfg.title }
+    },
+    trial: room
+      ? null
+      : (next, draft) => {
+          returnEditor = () => reopen(draft)
+          beginPractice(key, next, false)
+        },
+    exit(draft) {
+      modal.close()
+      if (!room && !practice) home()
+      if (draft) toast('Atelier fermé sans enregistrer.', () => reopen(draft), 'Reprendre')
+    },
+    exportGame(next) {
+      download({ key, cfg: next })
+      toast('Fichier exporté.')
+    },
+    copyGame: (next) => copyGame({ key, cfg: next }),
+    importGame(draft) {
+      const back = () => reopen(draft)
+      modal.addEventListener('close', back, { once: true })
+      openImport(() => {
+        modal.removeEventListener('close', back)
+        back()
+      })
+    },
+    forget(index, back) {
+      const game = library[index]
+      if (!storeGames(library.toSpliced(index, 1))) return false
+      const undo = () => storeGames(library.toSpliced(index, 0, game)) && back(index)
+      toast('« ' + game.cfg.title + ' » supprimé de Mes jeux.', undo)
+      return true
+    },
   })
 }
 
@@ -835,9 +867,9 @@ document.addEventListener('click', async (e) => {
       })
       return
     case 'game':
-      return create(games()[i].key, games()[i].cfg)
+      return create(games()[i].key, games()[i].cfg, saved ? i : -1)
     case 'edit':
-      return editor(library[i].key, library[i].cfg, 'save', i)
+      return editor(library[i].key, library[i].cfg, { index: i })
     case 'delete': {
       const game = library[i]
       if (!storeGames(library.toSpliced(i, 1))) return
@@ -878,7 +910,10 @@ document.addEventListener('click', async (e) => {
     }
     case 'rules': {
       const { cfg, key, phase } = room
-      if (isHost() && phase === 'lobby') return editor(key, cfg, 'room')
+      if (isHost() && phase === 'lobby')
+        return editor(key, cfg, {
+          index: library.findIndex((g) => JSON.stringify(g.cfg) === JSON.stringify(cfg)),
+        })
       return show(esc(cfg.title), ruleBook(cfg) + btn('keep', icon('save') + 'Garder ce jeu', 'soft'))
     }
     case 'exit':
@@ -944,10 +979,7 @@ if (!sessionStorage.getItem('seat')) {
   else if (Object.hasOwn(styles, prototype)) {
     style = prototype
     beginPractice()
-    const layout = params.get('atelier')
-    if (['blocks', 'list', 'flow'].includes(layout)) {
-      localStorage.setItem('layout', layout)
+    if (params.has('atelier'))
       editor(practice.r.key, { ...practice.r.cfg, title: versionOf(practice.r.cfg.title) })
-    }
   }
 }

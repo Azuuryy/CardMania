@@ -169,7 +169,7 @@
   gap: 8px;
   max-width: 560px;
 }
-.lobby .key,
+:is(.lobby, .studio) .key,
 .lobby select {
   min-height: 46px;
   padding: 4px 16px 7px;
@@ -187,21 +187,21 @@
 .lobby select {
   width: auto;
 }
-.lobby .key svg {
+:is(.lobby, .studio) .key svg {
   width: 19px;
   height: 19px;
 }
-.lobby .key.main {
+:is(.lobby, .studio) .key.main {
   background: var(--sun);
 }
-.lobby .key:hover:not(:disabled) {
+:is(.lobby, .studio) .key:hover:not(:disabled) {
   filter: brightness(1.06);
 }
-.lobby .key:active:not(:disabled) {
+:is(.lobby, .studio) .key:active:not(:disabled) {
   translate: 0 3px;
   box-shadow: 0 1px 0 var(--ink);
 }
-.lobby .key:disabled {
+:is(.lobby, .studio) .key:disabled {
   background: #c9c4b4;
   color: #55505f;
   opacity: 1;

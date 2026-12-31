@@ -25,33 +25,31 @@ const clean = (s) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
 const hasInput = {
-  one: '1 carte',
-  many: 'Sélection',
-  optional: 'Échange facultatif',
-  slot: 'Échange au centre',
-  adjacent: 'Pile voisine',
+  one: 'Le joueur choisit une carte.',
+  many: 'Le joueur choisit une ou plusieurs cartes.',
+  optional: 'Le joueur peut choisir des cartes à remplacer.',
+  slot: 'Le joueur vise une carte du centre.',
+  adjacent: 'Le joueur vise une pile de valeur voisine.',
 }
 const sources = Object.entries(presets).filter(([, p]) => p.phases.length)
 
-export function workshop(cfg, field, toast) {
-  let page = 0,
-    choice = 0,
-    insert = null
-  const state = () => {
+// Editors for the phases, their moves and the preparation. The map shows them, `sel` says which one is open.
+export function workshop(cfg, field, { toast, removed }) {
+  let insert = null
+  const state = (sel) => {
+    const page = sel.type === 'opening' ? -1 : sel.i
     const phase = cfg.phases[page]
-    const move = phase?.moves[choice]
+    const move = sel.type === 'move' ? phase?.moves[sel.j] : null
     const steps = page === -1 ? cfg.opening : move?.steps
     const base = 'phases.' + page
-    const path = base + '.moves.' + choice
-    return { phase, move, steps, base, path }
+    return { page, phase, move, steps, base, path: base + '.moves.' + sel.j }
   }
-  function palette() {
-    const setup = page === -1
+  function palette(setup) {
     const list = Object.entries(library).filter(
       ([id, meta]) => !setup || (!meta.input && !['again', 'skip', 'choose', 'rank'].includes(id)),
     )
     return (
-      '<div class="palette"><div class="row"><h3>Bibliothèque d’actions</h3>' +
+      '<div class="palette"><div class="row"><h3>Choisir une étape</h3>' +
       btn('cancel', icon('close'), 'tool', 'Fermer la bibliothèque') +
       '</div><input type="search" class="find-op" placeholder="Rechercher une action…" aria-label="Rechercher une action"><div class="inventory">' +
       Object.entries(sections)
@@ -73,10 +71,11 @@ export function workshop(cfg, field, toast) {
     )
   }
   function renderSteps(steps, prefix) {
+    const setup = prefix === 'opening'
     const destinations = Object.fromEntries(cfg.phases.map((p, j) => [p.id, j + 1 + ' · ' + p.name]))
     const rows = steps
       .map((s, j) => {
-        if (j === insert) return palette()
+        if (j === insert) return palette(setup)
         const meta = library[s.op],
           path = prefix + '.' + j
         let params = ''
@@ -108,156 +107,117 @@ export function workshop(cfg, field, toast) {
     return (
       '<div class="op-stack">' +
       rows +
-      (insert === steps.length ? palette() : btn('add', plus + 'Ajouter une action', 'outline add-op')) +
+      (insert === steps.length ? palette(setup) : btn('add', plus + 'Ajouter une étape', 'add add-op')) +
       '</div>'
     )
   }
-  function render() {
-    const { phase, move, steps, base, path } = state()
-    if (!cfg.phases.length)
-      return (
-        '<div class="sheet flow-sheet"><h3>Déroulement de la partie</h3><p>Les commandes de base suivent les réglages de Partie. Ajoute une phase pour définir tes propres boutons, conditions et transitions.</p>' +
-        btn('phase', plus + 'Créer une phase', 'primary') +
-        '<div class="box"><h3>Réutiliser un déroulement</h3><small>Copie la préparation et les phases d’un modèle. Tu gardes tes cartes, tes règles et tes paramètres. Vérifie ensuite la distribution et le seuil.</small><select class="flow-source" aria-label="Modèle de phases">' +
-        sources.map(([id, p]) => '<option value="' + id + '">' + esc(p.title) + '</option>').join('') +
-        '</select>' +
-        btn('import', 'Copier les phases') +
-        '</div></div>'
-      )
-    const phaseNav =
-      '<div class="phase-nav">' +
-      btn('select:-1', 'Départ', page === -1 ? 'active' : '') +
-      cfg.phases
-        .map((p, j) =>
-          btn(
-            'select:' + j,
-            '<b>' + (j + 1) + '</b><span>' + esc(p.name || 'Phase') + '</span>',
-            page === j ? 'active' : '',
-          ),
-        )
-        .join('') +
-      btn('phase', plus + 'Phase', 'soft') +
-      '</div>'
-    const intro = '<div class="sheet flow-sheet">' + phaseNav
-    if (page === -1)
-      return (
-        intro +
-        '<h3>Préparation</h3><small>Après la distribution, exécute ces actions dans l’ordre puis ouvre la première phase.</small>' +
-        renderSteps(steps, 'opening') +
-        '</div>'
-      )
-    const head =
-      '<div class="phase-head">' +
-      field(base + '.name', 'Nom de la phase', 'text', 40) +
-      '<div class="op-tools">' +
-      (page ? btn('earlier', '←', 'tool', 'Avancer la phase') : '') +
-      (page + 1 < cfg.phases.length ? btn('later', '→', 'tool', 'Reculer la phase') : '') +
-      btn('duplicate', 'Dupliquer') +
-      btn('drop', icon('close'), 'tool', 'Retirer la phase') +
-      '</div></div>' +
-      field(base + '.normal', 'Garder les commandes de base de la table', 'toggle')
-    const moves =
-      '<div class="move-tabs">' +
-      phase.moves
-        .map((m, j) => btn('button:' + j, esc(m.name || 'Bouton'), j === choice ? 'active' : ''))
-        .join('') +
-      btn('more', plus + 'Bouton', 'soft') +
-      '</div>'
-    const help = phase.normal
-      ? 'Jouer, piocher, passer et miser suivent les réglages de Partie.'
-      : 'Seuls les boutons de cette phase sont disponibles. Ajoute une action pour passer la main ou changer de phase.'
-    if (!move) return intro + head + '<small>' + help + '</small>' + moves + '</div>'
+  const starter = () =>
+    '<p>Sans phase, chacun joue, pioche ou passe selon les réglages de la partie. Les phases ajoutent tes propres coups, avec leurs conditions et leur enchaînement.</p>' +
+    btn('phase', plus + 'Créer une phase', 'key main') +
+    '<label>Reprendre les phases d’un modèle<select class="flow-source">' +
+    sources.map(([id, p]) => '<option value="' + id + '">' + esc(p.title) + '</option>').join('') +
+    '</select></label><p>Tu gardes tes cartes, tes règles et tes réglages. Vérifie ensuite la distribution et le seuil.</p>' +
+    btn('import', 'Copier les phases', 'key')
+  const opening = () =>
+    '<p>Après la distribution, ces étapes se suivent dans l’ordre. La première phase s’ouvre ensuite.</p>' +
+    renderSteps(cfg.opening, 'opening')
+  function phaseEditor(sel) {
+    const { phase, page, base } = state(sel)
     return (
-      intro +
-      head +
-      '<small>' +
-      help +
-      '</small>' +
-      moves +
-      '<div class="move-panel"><div class="row"><h3>Bouton de jeu</h3><div class="op-tools">' +
-      btn('copy', 'Dupliquer') +
-      btn('delete', icon('close'), 'tool', 'Retirer le bouton') +
-      '</div></div><div class="grid-fields">' +
-      field(path + '.name', 'Libellé', 'text', 35) +
-      field(path + '.when', 'Disponible si', predicates) +
-      field(path + '.event', 'Événement émis', actionEvents) +
-      '</div><small>' +
-      esc(hasInput[inputOf(move)] || 'Sans sélection') +
-      ' · Les actions se lisent de haut en bas.</small>' +
-      renderSteps(steps, path + '.steps') +
-      '</div></div>'
+      field(base + '.name', 'Nom de la phase', 'text', 40) +
+      field(base + '.normal', 'Garder les commandes de base', 'toggle') +
+      '<p>' +
+      (phase.normal
+        ? 'Jouer, piocher, passer et miser suivent les réglages de la partie.'
+        : 'Seuls les coups de cette phase sont possibles. Un coup doit passer la main ou changer de phase.') +
+      '</p><div class="keys">' +
+      btn('more:' + page, plus + 'Coup', 'key') +
+      (page ? btn('earlier', 'Avancer', 'key') : '') +
+      (page + 1 < cfg.phases.length ? btn('later', 'Reculer', 'key') : '') +
+      btn('duplicate', 'Dupliquer', 'key') +
+      btn('drop', 'Supprimer', 'key') +
+      '</div>'
     )
   }
-  function click(cmd, arg, modal) {
-    const { phase, move, steps } = state(),
+  function moveEditor(sel) {
+    const { move, path } = state(sel)
+    return (
+      field(path + '.name', 'Nom du coup', 'text', 35) +
+      field(path + '.when', 'Possible quand', predicates) +
+      '<section class="logic then"><h3>Ce qui se passe, dans l’ordre</h3><p>' +
+      esc(hasInput[inputOf(move)] || 'Aucune carte à choisir.') +
+      '</p>' +
+      renderSteps(move.steps, path + '.steps') +
+      '</section>' +
+      field(path + '.event', 'Déclenche les règles du moment', actionEvents) +
+      '<div class="keys">' +
+      btn('copy', 'Dupliquer', 'key') +
+      btn('delete', 'Supprimer', 'key') +
+      '</div>'
+    )
+  }
+  // Applies a command and returns what should be open afterwards.
+  function click(cmd, arg, sel, root) {
+    const { phase, move, steps, page } = state(sel || {}),
       index = +arg
     const pos = insert
+    const full = (what) => {
+      toast('Maximum ' + what + '.')
+      return sel
+    }
     insert = null
     switch (cmd) {
-      case 'select':
-        page = index
-        choice = 0
-        break
-      case 'button':
-        choice = index
-        break
       case 'phase':
-        if (cfg.phases.length >= 12) return toast('Maximum douze phases.')
-        page = cfg.phases.length
-        choice = 0
+        if (cfg.phases.length >= 12) return full('douze phases')
         cfg.phases.push({
           id: fresh(cfg.phases, 'phase'),
-          name: 'Phase ' + (page + 1),
+          name: 'Phase ' + (cfg.phases.length + 1),
           normal: true,
           moves: [],
         })
-        break
+        return { type: 'phase', i: cfg.phases.length - 1 }
       case 'import': {
-        const preset = presets[modal.querySelector('.flow-source').value]
+        const preset = presets[root.querySelector('.flow-source').value]
         cfg.phases = structuredClone(preset.phases)
         cfg.opening = structuredClone(preset.opening)
-        page = choice = 0
-        break
+        return null
       }
       case 'duplicate': {
-        if (cfg.phases.length >= 12) return toast('Maximum douze phases.')
+        if (cfg.phases.length >= 12) return full('douze phases')
         const p = structuredClone(phase)
         p.id = fresh(cfg.phases, 'phase')
         p.name = (p.name + ' · copie').slice(0, 40)
         for (const m of p.moves)
           for (const s of m.steps) if (s.op === 'go' && s.value === phase.id) s.value = p.id
-        cfg.phases.splice(++page, 0, p)
-        choice = 0
-        break
+        cfg.phases.splice(page + 1, 0, p)
+        return { type: 'phase', i: page + 1 }
       }
       case 'earlier':
       case 'later': {
         const target = page + (cmd === 'earlier' ? -1 : 1)
         cfg.phases.splice(page, 1)
         cfg.phases.splice(target, 0, phase)
-        page = target
-        break
+        return { type: 'phase', i: target }
       }
       case 'drop':
-        cfg.phases.splice(page, 1)
+        removed(cfg.phases, page, 'Phase supprimée.')
         if (!cfg.phases.length) cfg.opening = []
-        page = choice = 0
-        break
+        return null
       case 'more':
       case 'copy': {
-        if (phase.moves.length >= 12) return toast('Maximum douze boutons par phase.')
-        const id = fresh(phase.moves, 'action')
+        const k = cmd === 'copy' ? page : index
+        const { moves } = cfg.phases[k]
+        if (moves.length >= 12) return full('douze coups par phase')
+        const id = fresh(moves, 'action')
         const m =
           cmd === 'copy'
             ? { ...structuredClone(move), id, name: (move.name + ' · copie').slice(0, 35) }
-            : { id, name: 'Mon action', when: 'always', event: 'manual', steps: [] }
-        choice = phase.moves.push(m) - 1
-        break
+            : { id, name: 'Nouveau coup', when: 'always', event: 'manual', steps: [] }
+        return { type: 'move', i: k, j: moves.push(m) - 1 }
       }
       case 'delete':
-        phase.moves.splice(choice, 1)
-        choice = 0
-        break
+        removed(phase.moves, sel.j, 'Coup supprimé.')
+        return null
       case 'up':
       case 'down':
         steps.splice(index + (cmd === 'up' ? -1 : 1), 0, steps.splice(index, 1)[0])
@@ -266,7 +226,7 @@ export function workshop(cfg, field, toast) {
         steps.splice(index, 1)
         break
       case 'add':
-        if (steps.length >= 32) return toast('Maximum 32 actions.')
+        if (steps.length >= 32) return full('32 étapes')
         insert = steps.length
         break
       case 'edit':
@@ -284,6 +244,7 @@ export function workshop(cfg, field, toast) {
         break
       }
     }
+    return sel
   }
   function filter(el) {
     const q = clean(el.value)
@@ -295,5 +256,11 @@ export function workshop(cfg, field, toast) {
     }
     catalog.querySelector('.no-match').hidden = !!catalog.querySelector('section:not([hidden])')
   }
-  return { render, click, filter, cancel: () => (insert = null) }
+  return {
+    editors: { starter, opening, phase: phaseEditor, move: moveEditor },
+    click,
+    filter,
+    choosing: () => insert !== null,
+    cancel: () => (insert = null),
+  }
 }

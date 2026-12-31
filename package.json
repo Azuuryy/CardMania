@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/*.test.js",
-    "test:e2e": "node test/browser.js && node test/table.js && node test/library.js && node test/lobby.js"
+    "test:e2e": "node test/browser.js && node test/table.js && node test/library.js && node test/lobby.js && node test/map.js"
   },
   "engines": {
     "node": ">=22"
