@@ -418,6 +418,17 @@ export function validate(cfg) {
   const mode = format(cfg),
     n = required(cfg)
   check(mode === 'solo' || formats.includes(mode), 'Format d’équipes inconnu.')
+  const chosen = cfg.teamFormats
+  if (chosen !== undefined) {
+    check(
+      Array.isArray(chosen) &&
+        chosen.length > 0 &&
+        new Set(chosen).size === chosen.length &&
+        chosen.every((v) => v === 'solo' || formats.includes(v)),
+      'Autorise au moins un format de jeu.',
+    )
+    check(chosen.includes(mode), 'Le format choisi ne fait pas partie des formats autorisés.')
+  }
   check(!needsTeams(cfg) || n, 'Ces règles nécessitent des équipes.')
   check(cfg.shareHands === undefined || typeof cfg.shareHands === 'boolean', 'Partage de main invalide.')
   check(!cfg.shareHands || n, 'Choisis des équipes avant de partager les mains.')

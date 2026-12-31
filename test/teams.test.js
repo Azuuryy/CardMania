@@ -2,7 +2,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { settings, deal, act } from '../game.js'
 import { presets } from '../public/games.js'
-import { formats, limit, spaces, joinTeam, changeTeam, sharedHand, leaders } from '../public/teams.js'
+import {
+  formats,
+  limit,
+  spaces,
+  joinTeam,
+  changeTeam,
+  sharedHand,
+  leaders,
+  available,
+  possible,
+} from '../public/teams.js'
 import { blocked } from '../public/rules.js'
 import { ordered } from '../public/desk.js'
 
@@ -109,4 +119,16 @@ test('Un tri personnel respecte les arrivées et ne modifie pas la main du serve
     cards.map((c) => c.id),
     [1, 3, 5, 7],
   )
+})
+
+test('Un jeu peut limiter les formats proposés sans oublier ceux qui ne tiennent plus', () => {
+  const c = { ...presets.prisme, teamFormats: ['2v2', '4v4'], teamFormat: '2v2' }
+  assert.deepEqual(Object.keys(available(c)), ['2v2', '4v4'])
+  assert.deepEqual(Object.keys(available({ ...c, max: 5 })), ['2v2'])
+  assert.deepEqual(possible({ ...c, max: 5 }), ['solo', '2v2'])
+  assert.deepEqual(available({ ...c, teamFormats: undefined }), available(presets.prisme))
+  assert.doesNotThrow(() => settings('prisme', c))
+  assert.throws(() => settings('prisme', { ...c, teamFormat: 'solo' }), /format/i)
+  for (const bad of [[], ['9v9'], ['2v2', '2v2'], 'solo', null])
+    assert.throws(() => settings('prisme', { ...c, teamFormats: bad }), /format/i)
 })

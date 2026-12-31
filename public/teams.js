@@ -27,16 +27,22 @@ export const required = (cfg) => sizes(cfg).reduce((a, b) => a + b, 0)
 export const limit = (cfg) => required(cfg) || cfg?.max || 8
 export const minimum = (cfg) => required(cfg) || cfg?.min || 1
 export const label = (i) => 'Équipe ' + 'ABCD'[i]
-export function available(cfg) {
+export const modeName = (mode) => (mode === 'solo' ? 'Chacun pour soi' : mode.replaceAll('v', ' v '))
+// Formats allowed by the player limits and the rules themselves.
+export function possible(cfg) {
   const modes = formats.filter((mode) => {
     const n = required({ teamFormat: mode })
     return n >= cfg.min && n <= cfg.max
   })
   if (!needsTeams(cfg)) modes.unshift('solo')
-  return Object.fromEntries(
-    modes.map((mode) => [mode, mode === 'solo' ? 'Chacun pour soi' : mode.replaceAll('v', ' v ')]),
-  )
+  return modes
 }
+export const available = (cfg) =>
+  Object.fromEntries(
+    possible(cfg)
+      .filter((mode) => !cfg.teamFormats || cfg.teamFormats.includes(mode))
+      .map((mode) => [mode, modeName(mode)]),
+  )
 export function distributeTeams(r, players = r.players) {
   const groups = sizes(r.cfg).length
   players.forEach((p, i) => (p.team = groups ? i % groups : undefined))
