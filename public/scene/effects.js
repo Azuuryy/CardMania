@@ -1,59 +1,70 @@
 import { motion } from './motion.js'
+import { tracks } from '../music.js'
 
-// One mixer per tab. Card samples share a small WAV, with one sound every 250 ms.
-let ctx,
-  fx,
-  music,
-  track,
-  stopTimer,
-  cards,
-  song,
-  inGame = false,
-  preview = false
-let levels = { sound: true, effectsVolume: 75, music: false, musicVolume: 30 }
+// Music belongs to the tab, independently of the current menu or table.
+const order = Object.keys(tracks)
+let ctx, fx, music, track, cards, levels, loading, stopTimer
+let current = order[0]
 const last = new Map()
-const enabled = () => levels.sound && levels.effectsVolume > 0
-const playing = () => (inGame || preview) && levels.music && levels.musicVolume > 0
-async function decode(url) {
-  const response = await fetch(url)
+const enabled = () => levels?.sound && levels.effectsVolume > 0
+const playing = () => levels?.music && levels.musicVolume > 0
+async function decode(url, signal) {
+  const response = await fetch(url, { signal })
   if (!response.ok) throw Error('Audio indisponible')
   return ctx.decodeAudioData(await response.arrayBuffer())
+}
+function stopTrack() {
+  loading?.abort()
+  loading = null
+  if (track) {
+    track.onended = null
+    track.stop()
+    track = null
+  }
+}
+function nextTrack() {
+  current = order[(order.indexOf(current) + 1) % order.length]
+}
+async function startTrack(attempt = 0) {
+  const request = (loading = new AbortController())
+  try {
+    const buffer = await decode(`/audio/${current}.mp3`, request.signal)
+    // The selection can change even after fetch, while decoding is still in progress.
+    if (request.signal.aborted || !playing() || document.hidden) return
+    track = ctx.createBufferSource()
+    track.buffer = buffer
+    track.loop = levels.musicTrack !== 'playlist'
+    track.connect(music)
+    track.onended = () => {
+      track = null
+      nextTrack()
+      sync()
+    }
+    track.start()
+  } catch {
+    if (request.signal.aborted || !playing() || document.hidden) return
+    if (levels.musicTrack === 'playlist' && attempt + 1 < order.length) {
+      nextTrack()
+      return startTrack(attempt + 1)
+    }
+  } finally {
+    if (loading === request) loading = null
+  }
 }
 function sync() {
   if (!ctx) return
   fx.gain.setTargetAtTime(enabled() ? levels.effectsVolume / 100 : 0, ctx.currentTime, 0.008)
   music.gain.setTargetAtTime(playing() ? levels.musicVolume / 100 : 0, ctx.currentTime, 0.06)
   clearTimeout(stopTimer)
-  if (!playing() && track) {
-    stopTimer = setTimeout(() => {
-      track.stop()
-      track = null
-    }, 240)
-  }
-  if (document.hidden) return
+  if (!playing() && (track || loading)) stopTimer = setTimeout(stopTrack, 240)
+  if (document.hidden || ctx.state !== 'running') return
   if (enabled() && !cards) {
     cards = decode('/audio/cards.wav').catch(() => {
       cards = null
       return null
     })
   }
-  if (!playing() || track) return
-  if (!song) {
-    song = decode('/audio/derniere-donne.mp3')
-      .then((buffer) => {
-        song = buffer
-        sync()
-      })
-      .catch(() => {
-        song = null
-      })
-  } else if (song.duration) {
-    track = ctx.createBufferSource()
-    track.buffer = song
-    track.loop = true
-    track.connect(music)
-    track.start()
-  }
+  if (playing() && !track && !loading) startTrack()
 }
 function unlock() {
   if (document.hidden || !window.AudioContext || (!enabled() && !playing())) return
@@ -65,6 +76,7 @@ function unlock() {
       music.gain.value = 0
       fx.connect(ctx.destination)
       music.connect(ctx.destination)
+      ctx.addEventListener('statechange', sync)
       sync()
     } catch {
       ctx = null
@@ -75,23 +87,22 @@ function unlock() {
 }
 for (const event of ['pointerdown', 'keydown', 'click']) document.addEventListener(event, unlock, true)
 document.addEventListener('visibilitychange', () => {
-  if (!ctx) return
-  if (document.hidden) ctx.suspend().catch(() => {})
+  if (document.hidden) ctx?.suspend().catch(() => {})
   else {
     unlock()
     sync()
   }
 })
 
-export function setAudio(values, listen = false) {
+export function setAudio(values) {
   levels = values
-  preview = listen
-  if (listen) unlock()
-  sync()
-}
-export function tableAudio(active) {
-  inGame = active
-  if (active && navigator.userActivation?.hasBeenActive) unlock()
+  if (levels.musicTrack !== 'playlist' && levels.musicTrack !== current) {
+    stopTrack()
+    current = levels.musicTrack
+  }
+  if (track) track.loop = levels.musicTrack !== 'playlist'
+  // Try autoplay after loading preferences. A user gesture can resume a blocked context.
+  if (playing() || navigator.userActivation?.hasBeenActive) unlock()
   sync()
 }
 function canPlay() {
@@ -145,6 +156,11 @@ export function clickSound(turn = false) {
     tone(784, 784, 0.25, 0.048, 0.095)
   } else tone(415, 195, 0.063, 0.029)
 }
+// The announcement becomes possible: two bright notes, just after the turn cue.
+export function callSound() {
+  tone(988, 988, 0.13, 0.085, 0.2, 'triangle')
+  tone(1480, 1480, 0.3, 0.085, 0.31, 'triangle')
+}
 // Cues describe the operation that actually fired, independent of the game's card names.
 export function actionSound(ops) {
   if (!canPlay()) return
@@ -193,13 +209,19 @@ export function thud(felt) {
       easing: 'ease-out',
     })
 }
-export function shout(fx, text, y) {
+// A label thrown on the table. `kind` names its style, `ms` of 0 keeps it until it is removed.
+export function shout(fx, text, y, { x, kind = '', ms = 1250 } = {}) {
   const e = document.createElement('div')
-  e.className = 'impact'
+  e.className = 'impact ' + kind
   e.textContent = text
   e.style.top = y + 'px'
+  if (x != null) e.style.left = x + 'px'
   fx.append(e)
-  setTimeout(() => e.remove(), 1250)
+  if (ms) {
+    e.style.animationDuration = ms + 'ms'
+    setTimeout(() => e.remove(), ms)
+  }
+  return e
 }
 export function shake(el) {
   if (motion.full)

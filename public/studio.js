@@ -524,6 +524,7 @@ export function studio(modal, initial, { id, base, model, ...host }) {
           }) +
           (enabled
             ? field('cutMatch', 'Quelle carte peut couper ?', cutMatches) +
+              field('selfCut', 'Autoriser la coupe sur sa propre carte', 'toggle') +
               '<small>' +
               esc(interrupts[cfg.interrupt]) +
               '. Pose une seule carte avant la réponse du joueur suivant. Les conditions de pose restent actives.' +

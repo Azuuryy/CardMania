@@ -29,7 +29,7 @@ export function read(r, selected) {
   const { cfg, hand, players, me, turn, stage, phase, board: b, pile, stock } = r
   const finished = phase === 'finished',
     self = { ...players[me], hand }
-  const mine = !finished && (!cfg.turns || turn === me) && !self.place
+  const mine = me >= 0 && !finished && (!cfg.turns || turn === me) && !self.place
   const playing = stage === 'play',
     choosing = stage === 'discard',
     custom = !normal(r)
@@ -41,7 +41,7 @@ export function read(r, selected) {
   const cutting = !!cuts?.size
   const playable = cutting || (mine && selectable && (playing || choosing))
   const cards = hand.filter((c) => selected.includes(c.id))
-  const ops = finished ? [] : commands(r, me, hand, cards)
+  const ops = finished || me < 0 ? [] : commands(r, me, hand, cards)
   const reason =
     cutting && cards.length && (cards.length !== 1 || !cuts.has(cards[0].id))
       ? 'Choisis une seule carte pour couper'
@@ -109,6 +109,11 @@ export function playableCards(m) {
 export function status(m) {
   const { r, cfg, ops, cards } = m
   if (m.finished) return { text: outcome(r), tone: 'win' }
+  if (r.me < 0)
+    return {
+      text: cfg.turns ? 'Au tour de ' + r.players[r.turn].name : 'Jeu libre',
+      tone: '',
+    }
   if (r.debt) {
     const prompt = r.debt.dispute
       ? 'À toi de décider · +'
@@ -150,7 +155,7 @@ export function status(m) {
           : 'Choisis une autre carte',
       tone: 'yes',
     }
-  if (!cfg.turns) return { text: 'Jeu libre', tone: 'yes' }
+  if (!cfg.turns) return { text: 'Jeu libre', tone: 'yes', usual: true }
   const hint =
     m.playable && cards.length === 1
       ? rulesOf(cards[0], cfg)
@@ -158,7 +163,9 @@ export function status(m) {
           .map((v) => v.name)
           .join(' · ')
       : ''
-  return { text: hint && hint.length <= 32 ? hint : 'À toi de jouer', tone: 'yes' }
+  return hint && hint.length <= 32
+    ? { text: hint, tone: 'yes' }
+    : { text: 'À toi de jouer', tone: 'yes', usual: true }
 }
 
 function boardInfo(r) {
@@ -166,11 +173,12 @@ function boardInfo(r) {
   if (!b) return ''
   const info = [current(r)?.name].filter(Boolean)
   if (b.message) info.push(b.message)
-  else if (b.left) info.push('Réserve · ' + b.left[me])
+  else if (me >= 0 && b.left) info.push('Réserve · ' + b.left[me])
   else if (b.suit) info.push('Famille ' + b.suit + ' · ' + b.count + ' en jeu')
-  else if (uses(cfg, 'compareTotal')) info.push('Main · ' + total(hand, cfg.limit) + ' / ' + cfg.limit)
+  else if (me >= 0 && uses(cfg, 'compareTotal'))
+    info.push('Main · ' + total(hand, cfg.limit) + ' / ' + cfg.limit)
   else if (uses(cfg, 'open')) info.push((b.folded.includes(me) ? 'Couché · ' : '') + 'Pot ' + r.pot)
-  else if (uses(cfg, 'allies'))
+  else if (me >= 0 && uses(cfg, 'allies'))
     info.push(
       'Avec ' +
         players
@@ -182,19 +190,22 @@ function boardInfo(r) {
   else if (uses(cfg, 'bank')) info.push(r.pile.length + ' en jeu · Objectif ' + cfg.limit)
   return info.join(' · ')
 }
+// What the opponents just said, as plain text.
+export const notice = (r, n) =>
+  r.players[n.seat].name + ' · ' + (n.said ? r.cfg.announcement.label : 'annonce oubliée')
+export function news(m) {
+  const { r, finished } = m,
+    latest = r.notices?.at(-1)
+  return finished ? '' : [latest && notice(r, latest), r.verdict].filter(Boolean).join(' · ')
+}
+// Lasting facts of the round, written on the felt.
 export function details(m) {
   const { r, cfg, finished } = m,
     { players, me, taker } = r
-  const latest = r.notices?.at(-1)
   return [
-    !finished &&
-      latest &&
-      esc(r.players[latest.seat].name) +
-        (latest.said ? ' · ' + esc(cfg.announcement.label) : ' · annonce oubliée'),
-    !finished && r.verdict && esc(r.verdict),
     !finished && esc(boardInfo(r)),
     !finished && r.matchOnly && !m.mine ? 'Valeur imposée · ' + esc(r.pile.at(-1).value) : '',
-    cfg.trumpRanks && !finished
+    me >= 0 && cfg.trumpRanks && !finished
       ? 'Avec ' + esc(players.find((p, j) => j !== me && p.team === players[me].team)?.name)
       : '',
     r.bid >= 0 && taker !== null ? esc(players[taker].name) + ' · ' + esc(cfg.auction[r.bid].name) : '',
@@ -204,7 +215,6 @@ export function details(m) {
         ? `<span class="active-tone" style="--tone:${paintAt(cfg, Math.max(0, items(cfg.suits).indexOf(r.color)))}">Couleur · ${esc(r.color)}</span>`
         : 'Famille ' + esc(r.color)
       : '',
-    r.direction === -1 && !finished ? 'Sens inversé' : '',
     m.result ? '' : esc(r.result || ''),
   ]
     .filter(Boolean)
@@ -215,14 +225,14 @@ export function details(m) {
 export function calls(m) {
   const { r, cfg, self, cutting, playing, playable, finished } = m
   const a = cfg.announcement
-  if (!a || finished || self.place) return ''
+  if (r.me < 0 || !a || finished || self.place) return ''
   const needed = self.hand.length - a.count
   const canArm =
     playing && playable && needed > 0 && (cutting ? needed === 1 : legalPlay(r, self, undefined, needed))
   const arm = canArm
     ? btn(
         'arm',
-        esc(a.label),
+        glyph('megaphone') + '<span>' + esc(a.label) + '</span>',
         'arm-call',
         `aria-pressed="${!!r.armed}" title="${r.armed ? 'Annuler la préparation' : 'Préparer l’annonce avant la pose'}"`,
       )
@@ -248,10 +258,15 @@ export function calls(m) {
 export function buttons(m, selected) {
   const { r, cfg, ops, mine, custom, playing, choosing, finished, playable } = m
   const { players, me, pile, pot, discard } = r
+  if (me < 0)
+    return (
+      '<p class="wait">' + (finished ? 'Spectateur · En attente du salon' : 'Mode spectateur') + '</p>'
+    )
   if (finished)
-    return players[me].host
-      ? btn('start', 'Rejouer', 'main')
-      : '<p class="wait">En attente de l’hôte.</p>'
+    return (
+      (r.code ? btn('back', 'Retour au salon', 'main', 'title="Ramener tout le monde au salon"') : '') +
+      (players[me].host ? btn('start', 'Rejouer', r.code ? '' : 'main') : '')
+    )
   const valid = choosing ? selected.length === discard : m.cards.length && !m.reason
   const out = []
   if (mine && r.stage === 'bid') {
@@ -277,7 +292,7 @@ export function buttons(m, selected) {
         btn('collect', 'Encaisser', '', !pot || players[me].place ? 'disabled' : ''),
       )
     if (r.debt) {
-      if (mine && r.debt.dispute) out.push(btn('dispute-' + r.debt.id, 'Contester +' + r.debt.total))
+      if (mine && r.debt.dispute) out.push(btn('dispute-' + r.debt.id, 'Contester +' + r.debt.value))
       if (mine)
         out.push(
           btn(
@@ -382,20 +397,6 @@ export function tray(m) {
       .join('')
   )
 }
-export function mates(m) {
-  const list = m.r.players.filter((p) => p.shared)
-  if (!list.length || m.finished) return ''
-  return (
-    '<summary>Équipe</summary>' +
-    list
-      .map(
-        (p) =>
-          `<section class="mate-hand"><h4>${esc(p.name)} · ${p.shared.length}</h4><div>${p.shared.map((c) => mini(c, m.cfg)).join('')}</div></section>`,
-      )
-      .join('')
-  )
-}
-
 // Slices sit where the joker prints its colours, so the wheel reads as the card opening up.
 export function wheel(cfg) {
   const names = items(cfg.suits),

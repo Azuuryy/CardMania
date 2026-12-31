@@ -439,6 +439,9 @@ html[data-motion='full'] .lobby :is(.seat, .spot) {
   text-transform: none;
 }
 @media (max-width: 560px) {
+  .table-bar:has(.invite):has(.watch-count) h2 {
+    display: none;
+  }
   .table-bar .invite span {
     display: none;
   }

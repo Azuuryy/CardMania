@@ -203,6 +203,75 @@ test('Cumul · seul le dernier ajout est contestable, le total précédent reste
   assert.equal(r.turn, 2)
   assert.equal(r.pickState.paid, true)
 })
+test('Joker · les cartes reçues après la pose ne font pas partie de la preuve', () => {
+  for (const prior of ['Rouge', 'Bleu']) {
+    const r = challengeRoom('suit', (s) => {
+      s.dispute.success.extra = 2
+      s.dispute.failure.keep = true
+      s.dispute.failure.then = [{ op: 'peek', who: 'challenger', value: 3 }]
+    })
+    r.color = prior
+    const original = card('8', 'Bleu')
+    r.players[0].hand = [wild(), original]
+    r.players[1].hand = [card('8', 'Vert'), card('3', 'Vert')]
+    r.stock = Array.from({ length: 10 }, () => card('5', 'Rouge'))
+    play(r, 0)
+    const notice = r.notices[0].id
+    go(r, 0, 'color', { value: 'Vert' })
+    const reaction = r.debt.id
+    go(r, 2, 'report', { reaction: notice })
+    assert.equal(r.players[0].hand.length, 3)
+    go(r, 1, 'dispute', { reaction })
+    assert.equal(r.turn, 1)
+    assert.equal(r.color, 'Vert')
+    assert.equal(r.disputeProof, null)
+    if (prior === 'Rouge') {
+      assert.equal(r.verdict, 'Contestation refusée')
+      assert.equal(r.players[1].hand.length, 8)
+      assert.deepEqual(inspectionView(r, 1).cards, [original])
+      assert.equal(inspectionView(r, -1).cards, undefined)
+      assert.equal(inspectionView(r, 2).cards, undefined)
+      assert.equal(canDraw(r, r.players[1]), false)
+      play(r, 1)
+    } else {
+      assert.equal(r.verdict, 'Contestation justifiée')
+      assert.equal(r.players[0].hand.length, 9)
+      assert.equal(r.players[1].hand.length, 2)
+      assert.equal(inspectionView(r, 1), null)
+      assert.ok(canDraw(r, r.players[1]))
+    }
+  }
+})
+
+test('Joker · sur deux ajouts de quatre, la deuxième couleur de référence décide seule', () => {
+  for (const valid of [true, false]) {
+    const r = challengeRoom('suit', (s) => {
+      s.dispute.success.extra = 2
+      s.dispute.failure.keep = true
+    })
+    r.players[0].hand = [wild(), card('0', valid ? 'Bleu' : 'Rouge')]
+    r.players[1].hand = [wild(), card('7', valid ? 'Bleu' : 'Rouge')]
+    r.players[2].hand = [card('3'), card('7')]
+    r.stock = Array.from({ length: 14 }, () => card('5'))
+    play(r, 0)
+    go(r, 0, 'color', { value: 'Bleu' })
+    const first = r.debt.id
+    play(r, 1)
+    go(r, 1, 'color', { value: 'Vert' })
+    assert.equal(r.debt.reference, 'Bleu')
+    assert.equal(r.debt.total, 8)
+    const controls = buttons(read(view(r, 2), []), [])
+    assert.match(controls, /Contester \+4/)
+    assert.match(controls, /Piocher 8/)
+    assert.throws(() => go(r, 2, 'dispute', { reaction: first }))
+    go(r, 2, 'dispute', { reaction: r.debt.id })
+    assert.equal(r.players[1].hand.length, valid ? 7 : 1)
+    assert.equal(r.players[2].hand.length, valid ? 6 : 12)
+    assert.equal(r.turn, 3)
+    assert.match(r.log.at(-1), /ne peut rien poser/)
+  }
+})
+
 test('Contestation configurable · autre carte jouable, annulation et refus paramétré', () => {
   for (const valid of [true, false]) {
     const r = challengeRoom('playable', (s) => {
@@ -341,9 +410,12 @@ test('Coupe suspendue durant le cumul, réponse du +2 au +4 activable et liée p
   const cfg = config()
   cfg.actionCards.find((c) => c.id === 'draw').name = 'Duo'
   cfg.rules.at(-1).then[0].replies = ['draw']
-  const r = room({ interrupt: 'cutter' }, cfg)
+  const r = room({ interrupt: 'cutter', selfCut: true }, cfg)
+  r.players[0].hand.push(card('draw'))
   r.players[1].hand[0] = card('four')
   play(r, 0)
+  assert.equal(read(view(r, 0), []).cutting, false)
+  assert.throws(() => play(r, 0, 1))
   assert.throws(() => play(r, 3))
   assert.equal(r.debt.total, 2)
   play(r, 1)

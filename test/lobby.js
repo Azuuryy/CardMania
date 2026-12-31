@@ -296,9 +296,106 @@ async function glide() {
   assert.equal(await p.evaluate(() => window.moved), 2)
   await p.close()
 }
+async function audience() {
+  const a = await open()
+  const b = await join(a, 'Ami')
+  const link = a.url()
+  await seats(a, 2)
+  await action(a, 'choose')
+  await action(a, 'import')
+  const cfg = {
+    ...presets.prisme,
+    title: 'Une pose',
+    hand: 1,
+    ranks: '1',
+    copies: 4,
+    actionCards: [],
+    rules: presets.prisme.rules.filter((r) => r.when[0]?.test !== 'card'),
+  }
+  await a.fill('dialog textarea', pack({ key: 'prisme', cfg }))
+  await submit(a)
+  await a.locator('.picker .choice', { hasText: cfg.title }).click()
+  await a.locator('.middle h2', { hasText: cfg.title }).waitFor()
+  const c = await page(360, 740)
+  await c.goto(link)
+  await c.fill('dialog [name=name]', '<Zoé>')
+  await c.selectOption('dialog [name=role]', 'watch')
+  await submit(c)
+  await c.locator('[data-action=sit]').waitFor()
+  await seats(c, 2)
+  await status(a, /1 spectateur/)
+  await action(a, 'start')
+  await c.locator('.watch-eye').waitFor()
+  await c.reload()
+  await c.getByText('Mode spectateur', { exact: true }).waitFor()
+  assert.equal(await c.locator('.hand-card, .scene button:enabled:visible').count(), 0)
+  assert.equal(await c.locator('.chairs .chair').count(), 2)
+  await c.screenshot({ path: '.test-output/spectateur.png' })
+  const late = await page(844, 390)
+  await late.goto(link)
+  await late.fill('dialog [name=name]', 'Retardataire')
+  await submit(late)
+  await late.locator('.watch-eye').waitFor()
+  await late.screenshot({ path: '.test-output/spectateur-paysage.png' })
+  await action(late, 'exit')
+  await submit(late)
+  await late.locator('.scene').waitFor({ state: 'detached' })
+  await action(c, 'panel')
+  await c.fill('#msg', 'Bien joué')
+  await c.press('#msg', 'Enter')
+  await c
+    .locator('.chat')
+    .getByText(/Bien joué/)
+    .waitFor()
+  await c.locator('#panel [data-action=panel]').click()
+  await a.locator('.hand-card').first().press('Enter')
+  await action(a, 'play')
+  await a.locator('.moves [data-action=back]').waitFor()
+  await b.locator('.moves [data-action=back]').waitFor()
+  await c
+    .locator('.moves')
+    .getByText(/En attente du salon/)
+    .waitFor()
+  await b.screenshot({ path: '.test-output/fin-mobile.png' })
+  assert.equal(await a.locator('.moves [data-action=start]').count(), 1)
+  await b.locator('.moves [data-action=back]').press('Enter')
+  for (const p of [a, b, c]) {
+    await seats(p, 2)
+    assert.equal(p.url(), link)
+    await p.locator('.middle h2', { hasText: cfg.title }).waitFor()
+  }
+  await action(a, 'audience')
+  await a.locator('.audience').getByText(/<Zoé>/).waitFor()
+  await a
+    .locator('.chat')
+    .getByText(/Bien joué/)
+    .waitFor()
+  await a.locator('#panel [data-action=panel]').click()
+  await action(c, 'sit')
+  await seats(a, 3)
+  await c.locator('.launch [data-action=watch]').press('Enter')
+  await seats(a, 2)
+  await action(c, 'sit')
+  await seats(a, 3)
+  await action(a, 'start')
+  await c.locator('.hand-card').first().waitFor()
+  await a.locator('.hand-card').first().press('Enter')
+  await action(a, 'play')
+  await a.locator('.moves [data-action=back]').waitFor()
+  await action(a, 'back')
+  await seats(a, 3)
+  await a.locator('.seat', { hasText: 'Hôte (toi)' }).locator('button').click()
+  await action(a, 'watch')
+  await submit(a)
+  await b.locator('[data-action=start]').waitFor()
+  await a.locator('[data-action=sit]').waitFor()
+  await Promise.all([a, b, c, late].map((p) => p.close()))
+}
 try {
-  await every([crossing(), gather(), human(), sizes(), glide()])
-  console.log('OK : salon à table, menus, équipes, robots, hors ligne, tailles et lancement.')
+  await every([crossing(), gather(), human(), sizes(), glide(), audience()])
+  console.log(
+    'OK : salon à table, menus, équipes, robots, hors ligne, tailles, retour au salon et spectateurs.',
+  )
 } finally {
   await stop()
 }

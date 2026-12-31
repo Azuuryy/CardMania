@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { validTrack } from './public/music.js'
 
 const volume = (v) => Number.isInteger(v) && v >= 0 && v <= 100
 const fields = {
@@ -16,6 +17,7 @@ const fields = {
     Object.keys(p).length === 2,
   sound: (v) => typeof v === 'boolean',
   music: (v) => typeof v === 'boolean',
+  musicTrack: validTrack,
   musicVolume: volume,
   effectsVolume: volume,
   motion: (v) => ['system', 'full', 'reduced'].includes(v),

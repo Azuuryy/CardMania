@@ -66,7 +66,7 @@ async function room(key, sizes) {
   return users
 }
 
-// Six copies of one card guarantee an identical cut, independent of the shuffle.
+// Three identical cards per player allow a self-cut followed by another player's cut.
 async function interrupt() {
   const people = []
   for (const [w, h] of [
@@ -91,7 +91,12 @@ async function interrupt() {
       .first()
       .click()
   await cmd('turns')
+  assert.equal(await a.locator('[name=selfCut]').count(), 0)
   await a.selectOption('[name=interrupt]', 'origin')
+  const selfCut = a.getByRole('checkbox', { name: 'Autoriser la coupe sur sa propre carte' })
+  assert.equal(await selfCut.isChecked(), false)
+  await selfCut.press('Space')
+  assert.ok(await selfCut.isChecked())
   await a.selectOption('[name=cutMatch]', 'face')
   await cmd('tab:deck')
   await a.fill('[name="add:ranks"]', 'X ')
@@ -103,13 +108,17 @@ async function interrupt() {
     await cmd('suit:1')
     await cmd('suit-drop')
   }
-  await a.fill('[name=copies]', '6')
+  await a.fill('[name=copies]', '9')
   await cmd('play')
   await press(a, 'start')
   for (const p of people) await still(p)
-  assert.equal((await ids(a)).length, 2)
+  assert.equal((await ids(a)).length, 3)
   await a.locator('.hand-card').first().press('Enter')
   await press(a, 'play')
+  await a.getByRole('button', { name: 'Couper', exact: true }).waitFor()
+  await a.locator('.hand-card').first().press('Enter')
+  await press(a, 'play')
+  await c.locator('.chair[data-seat="0"] .badge', { hasText: /^1$/ }).waitFor()
   await c.getByRole('button', { name: 'Couper', exact: true }).waitFor()
   await still(c)
   assert.ok(await c.locator('[data-action=pass]').isDisabled())
@@ -119,13 +128,13 @@ async function interrupt() {
   await c.mouse.move(190, 310, { steps: 6 })
   await c.mouse.up()
   for (const p of people) {
-    await p.locator('.chair[data-seat="2"] .badge', { hasText: /^1$/ }).waitFor({ state: 'attached' })
+    await p.locator('.chair[data-seat="2"] .badge', { hasText: /^2$/ }).waitFor({ state: 'attached' })
     await p.locator('.chair[data-seat="1"][aria-current=true]').waitFor({ state: 'attached' })
   }
-  await b.getByText('9 obligatoire', { exact: true }).waitFor()
+  await b.locator('.table-info').getByText('9 obligatoire', { exact: true }).waitFor()
   assert.ok(await b.locator('[data-action=pass]').isDisabled())
   await b.reload()
-  await b.getByText('9 obligatoire', { exact: true }).waitFor()
+  await b.locator('.table-info').getByText('9 obligatoire', { exact: true }).waitFor()
   await b.locator('.hand-card').first().press('Enter')
   await press(b, 'play')
   await c.locator('.chair.self[aria-current=true]').waitFor({ state: 'attached' })
@@ -571,6 +580,236 @@ async function unread() {
 }
 
 // Variants may hold 8 contracts or 12 moves with long names: each must stay within reach.
+// The hand of a team-mate: laid open above the portrait, raised when a card is chosen, played from there.
+async function teammates() {
+  const p = await open(1440, 900, {}, '/?proto=club')
+  await p.locator('#play').waitFor({ state: 'attached' })
+  for (const [width, height, format, key] of [
+    [1440, 900, '2v2', 'prisme'],
+    [1440, 900, '4v4', 'prisme'],
+    [768, 1024, '3v3', 'prisme'],
+    [390, 844, '2v2', 'prisme'],
+    [390, 844, '4v4', 'prisme'],
+    [320, 568, '3v3', 'prisme'],
+    [844, 390, '2v2', 'prisme'],
+    [1440, 900, '2v2', 'belote'],
+  ]) {
+    await p.setViewportSize({ width, height })
+    const at = `${format} ${key} en ${width}×${height}`
+    const result = await p.evaluate(
+      async ([format, key]) => {
+        const { mount } = await import('/scene/scene.js')
+        const { sandbox } = await import('/table.js')
+        const { presets } = await import('/games.js')
+        window.mated?.destroy()
+        const old = document.querySelector('#play'),
+          root = old.cloneNode(false)
+        root.className = 'scene'
+        old.replaceWith(root)
+        const scene = (window.mated = mount(root, { act() {}, select() {}, sort() {}, toast() {} }))
+        const v = sandbox({ ...presets[key], teamFormat: format, shareHands: true }, key).view()
+        const order = v.hand.map((c) => c.id)
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+        scene.update(v, { order })
+        await wait(150)
+        const mates = v.players.flatMap((x, i) => (x.shared ? [i] : []))
+        const mate = mates[0],
+          foe = v.players.findIndex((x, i) => i && !x.shared)
+        const cards = () => [...root.querySelectorAll('.mate-card')]
+        const rects = cards().map((el) => el.getBoundingClientRect())
+        const out = {
+          count: cards().length,
+          expected: mates.reduce((n, i) => n + v.players[i].shared.length, 0),
+          outside: rects.filter((r) => r.left < -4 || r.right > innerWidth + 4 || r.top < 40).length,
+          backs: root.querySelectorAll(`.chair[data-seat="${mate}"] .backs`).length,
+        }
+        const chosen = v.players[mate].shared[2]
+        v.players[mate].picked = [chosen.id]
+        v.players[foe].picked = 2
+        const el = root.querySelector(`[data-mate="${chosen.id}"]`)
+        const before = el.getBoundingClientRect().y
+        scene.refreshSeats({ ...v })
+        await wait(700)
+        out.raised = before - el.getBoundingClientRect().y
+        out.chosen = cards()
+          .filter((x) => x.classList.contains('chosen'))
+          .map((x) => +x.dataset.mate)
+        out.id = chosen.id
+        out.up = [...root.querySelectorAll('.backs .up')].filter(
+          (x) => x.getBoundingClientRect().width,
+        ).length
+        return out
+      },
+      [format, key],
+    )
+    assert.equal(result.count, result.expected, at)
+    assert.equal(result.outside, 0, at + ' : hors écran')
+    assert.equal(result.backs, 0, at)
+    assert.deepEqual(result.chosen, [result.id], at)
+    assert.ok(result.raised > 3, at + ' : levée de ' + result.raised)
+    assert.equal(result.up, 2, at + ' : choix adverse')
+    await p.screenshot({ path: `.test-output/mates-${width}-${format}-${key}.png` })
+    // Pointing at a card makes it as readable as ours.
+    const card = p.locator('.mate-card').first()
+    const small = await card.boundingBox()
+    await p.mouse.move(small.x + 6, small.y + small.height / 2)
+    await p.waitForTimeout(500)
+    const big = await card.boundingBox()
+    assert.ok(big.width > small.width * 1.1 && big.y >= 40, at + ' : agrandie ' + big.width)
+    await p.screenshot({ path: `.test-output/mates-${width}-${format}-${key}-zoom.png` })
+    await p.mouse.move(width / 2, height / 2)
+  }
+}
+
+// The announcement calls for attention once, when it becomes possible.
+async function announcement() {
+  const p = await open(1280, 800, {}, '/?proto=club')
+  await p.locator('#play').waitFor({ state: 'attached' })
+  await p.evaluate(async () => {
+    window.notes = 0
+    const start = OscillatorNode.prototype.start
+    OscillatorNode.prototype.start = function (...args) {
+      if (this.type === 'triangle') window.notes++
+      return start.apply(this, args)
+    }
+    const { mount } = await import('/scene/scene.js')
+    const { sandbox } = await import('/table.js')
+    const { presets } = await import('/games.js')
+    const cfg = {
+      ...presets.prisme,
+      announcement: { label: 'Une carte !', count: 1, penalty: 2, seconds: 5, audience: 'all' },
+    }
+    const old = document.querySelector('#play'),
+      root = old.cloneNode(false)
+    root.className = 'scene'
+    old.replaceWith(root)
+    const scene = mount(root, { act() {}, select() {}, sort() {}, toast() {} })
+    const v = sandbox(cfg, 'prisme').view()
+    const top = v.pile.at(-1)
+    const two = [0, 1].map((i) => ({ ...top, id: 900 + i, owner: undefined }))
+    window.show = (hand, extra = {}) => {
+      const players = v.players.map((x, i) => (i ? x : { ...x, count: hand.length }))
+      scene.update({ ...v, hand, players, ...extra }, { order: hand.map((c) => c.id) })
+    }
+    window.two = two
+    window.many = v.hand
+    window.show(v.hand)
+  })
+  await p.locator('.felt').click({ force: true })
+  const arm = p.locator('.arm-call')
+  assert.equal(await arm.count(), 0)
+  await p.evaluate(() => window.show(window.two))
+  await arm.waitFor()
+  assert.equal(await p.evaluate(() => window.notes), 2)
+  const names = () =>
+    arm.evaluate((el) => el.getAnimations({ subtree: true }).map((a) => a.animationName))
+  assert.ok((await names()).includes('call-ready'))
+  await p.screenshot({ path: '.test-output/annonce-1280.png' })
+  // Preparing it, or any other refresh, stays quiet.
+  await p.evaluate(() => window.show(window.two, { armed: true }))
+  assert.equal(await arm.getAttribute('aria-pressed'), 'true')
+  assert.ok(!(await names()).includes('call-ready'))
+  await p.evaluate(() => window.show(window.two))
+  assert.equal(await p.evaluate(() => window.notes), 2)
+  // Next opportunity, next signal.
+  await p.evaluate(() => window.show(window.two, { turn: 1 }))
+  assert.equal(await arm.count(), 0)
+  await p.evaluate(() => window.show(window.two))
+  assert.equal(await p.evaluate(() => window.notes), 4)
+  for (const [width, height] of [
+    [320, 568],
+    [844, 390],
+  ]) {
+    await p.setViewportSize({ width, height })
+    await p.waitForTimeout(200)
+    const box = await arm.boundingBox()
+    assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width, 'annonce en ' + width)
+    await p.screenshot({ path: `.test-output/annonce-${width}.png` })
+  }
+  await p.evaluate(async () => (await import('/scene/motion.js')).motion.set('reduced'))
+  assert.ok(!(await names()).includes('call-ready'))
+}
+
+// The plate only says who we are. News appears on the table, then leaves the cards visible.
+async function callouts() {
+  const p = await open(1280, 800, {}, '/?proto=club')
+  await p.locator('#play').waitFor({ state: 'attached' })
+  await p.evaluate(async () => {
+    const { mount } = await import('/scene/scene.js')
+    const { sandbox } = await import('/table.js')
+    const { presets } = await import('/games.js')
+    const cfg = { ...presets.prisme, announcement: { label: 'Une carte !', count: 1, penalty: 2 } }
+    const old = document.querySelector('#play'),
+      root = old.cloneNode(false)
+    root.className = 'scene'
+    old.replaceWith(root)
+    const scene = mount(root, { act() {}, select() {}, sort() {}, toast() {} })
+    const v = sandbox(cfg, 'prisme').view()
+    window.top1 = v.pile.at(-1)
+    window.show = (extra = {}, selected = []) => {
+      const next = { ...v, ...extra }
+      scene.update(next, { order: next.hand.map((c) => c.id), selected })
+    }
+    window.show({ turn: 1 })
+  })
+  const says = (text) => p.locator('.impact').getByText(text, { exact: true }).waitFor()
+  const quiet = () => p.waitForFunction(() => !document.querySelector('.impact'))
+  const plate = async () =>
+    assert.equal(
+      await p.locator('.home-seat').innerText(),
+      await p.locator('.home-seat .self').innerText(),
+    )
+  // Somebody else's turn is shown by their seat.
+  assert.equal(await p.locator('.impact').count(), 0)
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+    [320, 568],
+    [844, 390],
+  ]) {
+    await p.setViewportSize({ width, height })
+    await p.waitForTimeout(120)
+    await p.evaluate(() => window.show({ turn: 0 }))
+    await says('À toi de jouer')
+    await plate()
+    await p.waitForTimeout(500)
+    const box = await p.locator('.impact').boundingBox()
+    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 40, 'annonce en ' + width)
+    await p.screenshot({ path: `.test-output/tour-${width}.png` })
+    await quiet()
+    // A refresh is not news.
+    await p.evaluate(() => window.show({ turn: 0 }))
+    assert.equal(await p.locator('.impact').count(), 0)
+    await p.evaluate(() => window.show({ turn: 1 }))
+  }
+  await p.setViewportSize({ width: 1280, height: 800 })
+  // An impossible card says why. Someone's announcement appears next to them.
+  await p.evaluate(() => {
+    const bad = { ...window.top1, id: 950, symbol: 'Autre', value: 'Z', type: 'normal' }
+    window.show({ turn: 0, hand: [bad] })
+    window.show({ turn: 0, hand: [bad] }, [950])
+  })
+  await p.locator('.impact.no').waitFor()
+  await p.evaluate(() => window.show({ turn: 1, notices: [{ id: 7, seat: 1, said: true }] }))
+  const name = await p.locator('.chair[data-seat="1"] .guest strong').innerText()
+  await says(name + ' · Une carte !')
+  const [note, seat] = await Promise.all([
+    p.locator('.impact.near').boundingBox(),
+    p.locator('.chair[data-seat="1"] .portrait').boundingBox(),
+  ])
+  assert.ok(Math.hypot(note.x + note.width / 2 - seat.x, note.y - seat.y) < 220)
+  await plate()
+  await quiet()
+  // The result stays until the next round.
+  await p.evaluate(() => window.show({ phase: 'finished', winner: 'Mochi' }))
+  await says('Mochi remporte la manche !')
+  await p.waitForTimeout(2600)
+  await says('Mochi remporte la manche !')
+  await p.screenshot({ path: '.test-output/fin-1280.png' })
+  await p.evaluate(() => window.show({ turn: 1 }))
+  await quiet()
+}
+
 async function crowded() {
   const p = await open(1280, 800, {}, '/?proto=club')
   await p.locator('#play').waitFor({ state: 'attached' })
@@ -653,20 +892,25 @@ async function controls() {
     const edge = table.y + table.height
     assert.ok(seat.y < edge && seat.y + seat.height > edge)
     assert.ok(seat.y + seat.height < draw.y)
-    assert.equal(await p.locator('.home-seat [role=status]').innerText(), 'À toi de jouer')
+    assert.equal(await p.locator('.table-info [role=status]').innerText(), 'À toi de jouer')
+    assert.equal(
+      await p.locator('.home-seat').innerText(),
+      await p.locator('.home-seat .self').innerText(),
+    )
   }
 }
 
 // Exercise real Web Audio decoding and playback. Only observe new sources, never replace them.
 async function soundscape() {
-  const p = await open(1280, 800, { reducedMotion: 'reduce' }, '/?proto=club')
+  const p = await open(1280, 800, { reducedMotion: 'reduce' })
   await p.addInitScript(() => {
     window.heard = []
     const sample = AudioBufferSourceNode.prototype.start
     const stop = AudioBufferSourceNode.prototype.stop
     const note = OscillatorNode.prototype.start
     AudioBufferSourceNode.prototype.start = function (...args) {
-      window.heard.push(this.loop ? 'loop' : args[1])
+      if (this.buffer.duration > 10) window.song = this
+      window.heard.push(this.loop ? 'loop' : args[1] ?? 'song')
       return sample.apply(this, args)
     }
     AudioBufferSourceNode.prototype.stop = function (...args) {
@@ -679,16 +923,27 @@ async function soundscape() {
     }
   })
   await p.reload()
-  await still(p)
   const heard = (value) => p.waitForFunction((value) => window.heard.includes(value), value)
+  await press(p, 'saved')
+  await heard('song')
   await press(p, 'settings')
-  assert.equal(await p.isChecked('[name=music]'), false)
-  await p.check('[name=music]')
+  assert.equal(await p.isChecked('[name=music]'), true)
+  assert.equal(await p.inputValue('[name=musicTrack]'), 'playlist')
+  // Finish the first song early to exercise the actual ended event.
+  const next = p.waitForResponse((res) => res.url().endsWith('/audio/terrasse.mp3'))
+  await p.evaluate(() => window.song.stop())
+  assert.ok((await next).ok())
+  await p.waitForFunction(() => window.heard.filter((x) => x === 'song').length === 2)
+  await p.selectOption('[name=musicTrack]', 'minuit')
   await heard('loop')
-  await p.keyboard.press('Escape')
+  await p.uncheck('[name=music]')
   await heard('stop')
+  await p.keyboard.press('Escape')
+  await p.waitForFunction(() => window.heard.filter((x) => x === 'song').length === 3)
   await press(p, 'settings')
-  assert.equal(await p.isChecked('[name=music]'), false)
+  assert.equal(await p.isChecked('[name=music]'), true)
+  assert.equal(await p.inputValue('[name=musicTrack]'), 'playlist')
+  await p.selectOption('[name=musicTrack]', 'terrasse')
   await p.fill('[name=musicVolume]', '18')
   await p.fill('[name=effectsVolume]', '61')
   await submit(p)
@@ -697,12 +952,14 @@ async function soundscape() {
     () => localStorage.musicVolume === '18' && !localStorage['pending:musicVolume'],
   )
   await p.reload()
-  await still(p)
   await press(p, 'settings')
+  assert.equal(await p.inputValue('[name=musicTrack]'), 'terrasse')
   assert.equal(await p.inputValue('[name=musicVolume]'), '18')
   assert.equal(await p.inputValue('[name=effectsVolume]'), '61')
   await heard('loop')
   await submit(p)
+  await press(p, 'compare')
+  await still(p)
   const reverse = p.locator('.hand-card').nth(3)
   await reverse.press('Enter')
   await heard(0)
@@ -713,8 +970,20 @@ async function soundscape() {
   await heard('triangle')
   await heard(0.5)
   await press(p, 'stop')
-  await heard('stop')
+  await press(p, 'settings')
   assert.equal(await p.evaluate(() => window.heard.filter((x) => x === 'loop').length), 1)
+  assert.equal(await p.evaluate(() => window.heard.includes('stop')), false)
+  await p.uncheck('[name=music]')
+  await submit(p)
+  await heard('stop')
+  await p.waitForFunction(() => localStorage.music === 'false' && !localStorage['pending:music'])
+  await p.reload()
+  await press(p, 'settings')
+  assert.equal(await p.isChecked('[name=music]'), false)
+  assert.equal(await p.evaluate(() => !!window.song), false)
+  await p.check('[name=music]')
+  await submit(p)
+  await p.waitForFunction(() => localStorage.music === 'true' && !localStorage['pending:music'])
   await p.goto(url + '/?proto=club')
   await still(p)
   await press(p, 'settings')
@@ -746,6 +1015,9 @@ const jobs = {
   tricks,
   unread,
   crowded,
+  teammates,
+  announcement,
+  callouts,
 }
 for (const key of Object.keys(presets)) jobs[key] = () => game(key)
 const queue = Object.entries(jobs).filter(([name]) => !only || only.split(',').includes(name))

@@ -349,8 +349,8 @@ function finishRanking(r) {
     .join(' et ')
 }
 // A snapshot prevents subsequent draws from leaking into an already authorised look.
-function inspectHand(r, viewer, owner, seconds) {
-  if (owner < 0 || viewer === owner || r.board?.blind || !r.players[owner].hand.length) return
+function inspectHand(r, viewer, owner, seconds, hand = r.players[owner]?.hand) {
+  if (owner < 0 || viewer === owner || r.board?.blind || !hand?.length) return
   const now = Date.now()
   const start = Math.max(now, r.inspections.at(-1)?.until ?? 0)
   r.inspections.push({
@@ -359,7 +359,7 @@ function inspectHand(r, viewer, owner, seconds) {
     owner,
     seconds,
     until: start + seconds * 1000,
-    cards: [...r.players[owner].hand],
+    cards: [...hand],
   })
 }
 
@@ -436,7 +436,8 @@ function run(r, on, p, cards, direct, phase = r.board?.step, previous) {
                 ? r.debt.target
                 : r.debt.actor
               : nextIndex(r, i, step.target === 'previous' ? -r.direction : r.direction)
-          inspectHand(r, i, owner, value)
+          const proof = on === 'dispute' && i === r.debt.target ? r.disputeProof.hand : undefined
+          inspectHand(r, i, owner, value, proof)
           break
         }
         case 'nextDraw':
@@ -681,7 +682,7 @@ function penalty(r, p, n) {
   if (count < n) r.log.push('Pioche épuisée · ' + count + ' sur ' + n + ' cartes distribuées.')
 }
 
-// Evaluate on the original hand and discard. Keep only the answer, outside public debt.
+// Keep the evidence private. A report can change the hand before the dispute is settled.
 function evidence(r, p, played) {
   if (!played.actionId) return null
   const rule = r.cfg.rules.find((rule) => !rule.off && stackId(rule) === played.actionId)
@@ -712,7 +713,10 @@ function evidence(r, p, played) {
         return false
     }
   }
-  return dispute.any ? criteriaOf(dispute).some(has) : criteriaOf(dispute).every(has)
+  const valid = dispute.any ? criteriaOf(dispute).some(has) : criteriaOf(dispute).every(has)
+  const outcome = valid ? dispute.success : dispute.failure
+  const showHand = outcome.then?.some((s) => s.op === 'peek' && s.who === 'challenger')
+  return { valid, hand: showHand ? others : undefined }
 }
 
 function payDebt(r, automatic = false, challenged = false) {
@@ -720,10 +724,10 @@ function payDebt(r, automatic = false, challenged = false) {
   let { keep } = r.debt,
     owed = total
   if (challenged) {
-    check(dispute && typeof r.disputeProof === 'boolean', 'Cette pioche ne peut pas être contestée.')
-    const outcome = r.disputeProof ? dispute.success : dispute.failure
+    check(dispute && r.disputeProof, 'Cette pioche ne peut pas être contestée.')
+    const outcome = r.disputeProof.valid ? dispute.success : dispute.failure
     keep = outcome.keep
-    r.verdict = r.disputeProof ? 'Contestation justifiée' : 'Contestation refusée'
+    r.verdict = r.disputeProof.valid ? 'Contestation justifiée' : 'Contestation refusée'
     r.log.push(r.verdict + '.')
     // Run the same immediate actions as a rule, before settling the disputed draw.
     for (const step of outcome.then ?? []) {
@@ -744,8 +748,10 @@ function payDebt(r, automatic = false, challenged = false) {
   if (owed) penalty(r, r.players[target], owed)
   if (keep && !owed) return
   if (keep && legalPlay(r, r.players[target])) r.pickState = { paid: true }
-  else if (keep) advance(r, target)
-  else skipOnce(r)
+  else if (keep) {
+    r.log.push(r.players[target].name + ' ne peut rien poser après la pénalité. Tour terminé.')
+    advance(r, target)
+  } else skipOnce(r)
 }
 
 // One draw event per card. A forced draw never enters this loop.

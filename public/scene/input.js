@@ -1,7 +1,7 @@
 import { commands } from '../formats.js'
 import { inputOf, normal } from '../library.js'
 import { blocked, canInterrupt } from '../rules.js'
-import { hit, insertion, place } from './layout.js'
+import { hit, insertion, place, mateAt } from './layout.js'
 import { sprites, hooks } from './motion.js'
 import { cardSound } from './effects.js'
 
@@ -11,6 +11,7 @@ export function resolveDrop(r, ids, slot) {
     p = players[me]
   if (
     r.phase !== 'playing' ||
+    !p ||
     p.place ||
     (cfg.turns &&
       r.turn !== me &&
@@ -49,7 +50,7 @@ export function resolveDrop(r, ids, slot) {
   return { action: 'move', command: id, slot: at, ids }
 }
 
-export function bind(root, state, { place: placeHand, choose, drop, sort }) {
+export function bind(root, state, { place: placeHand, peek, choose, drop, sort }) {
   const layer = root.querySelector('.cards')
   const control = (t) => t.closest?.('button, [data-action], details, .tray, .notice')
   const point = (e) => {
@@ -94,6 +95,8 @@ export function bind(root, state, { place: placeHand, choose, drop, sort }) {
     if (e.button || !e.isPrimary || state.press || control(e.target)) return
     const p = point(e),
       id = at(p)
+    // A finger has no hover: touching a team-mate's card shows it, touching elsewhere puts it back.
+    if (e.pointerType !== 'mouse') peek(id == null ? mateAt(state.L, p.x, p.y) : null, true)
     if (id == null) return
     e.preventDefault()
     if (layer.contains(document.activeElement)) document.activeElement.blur()
@@ -116,6 +119,7 @@ export function bind(root, state, { place: placeHand, choose, drop, sort }) {
     if (!press) {
       if (e.pointerType !== 'mouse' || !L) return
       const id = control(e.target) ? null : (at(p) ?? null)
+      peek(id == null && !control(e.target) ? mateAt(L, p.x, p.y) : null)
       if (id !== state.hover) {
         state.hover = id
         if (id != null) cardSound('hover')
@@ -178,7 +182,8 @@ export function bind(root, state, { place: placeHand, choose, drop, sort }) {
     if (press.order.some((id, i) => id !== state.order[i])) sort([...state.order])
     else placeHand()
   }
-  function leave() {
+  function leave(e) {
+    if (e.pointerType === 'mouse') peek(null)
     if (state.press || state.hover == null) return
     state.hover = null
     placeHand()

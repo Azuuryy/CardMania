@@ -70,7 +70,7 @@ export function disputeText(cfg, d, debt) {
 export function subLabel(s) {
   const author = s.who === 'actor'
   if (s.op === 'peek')
-    return (author ? 'L’auteur voit ta main' : 'Tu vois la main de l’auteur') + ' · ' + s.value + ' s'
+    return (author ? 'L’auteur voit ta main' : 'Tu vois la main de l’auteur au moment de la pose') + ' · ' + s.value + ' s'
   return (
     (targetedEffect(s.op) ? (author ? 'Auteur' : 'Toi') + ' · ' : '') +
     actions[s.op][0] +
@@ -93,7 +93,11 @@ export function consequence(o, value, total = value) {
   const previous = o.effect !== 'accept' && total > value ? ', tu pioches ' + (total - value) : ''
   return (
     [...(o.then ?? []).map(subLabel), who + previous].join(' → ') +
-    (o.keep ? ' · tu gardes ton tour' : ' · tu passes ton tour')
+    (o.keep
+      ? o.effect === 'accept' || total > value
+        ? ' · tu peux jouer si tu as une carte jouable'
+        : ' · tu gardes ton tour'
+      : ' · tu passes ton tour')
   )
 }
 export function stackText(a, cfg) {

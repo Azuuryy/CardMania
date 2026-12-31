@@ -38,6 +38,7 @@ export function glyph(name) {
     !Object.hasOwn(emblems, name) &&
     ![
       'arrow-down-1-0',
+      'megaphone',
       'shapes',
       'shuffle',
       'hand',

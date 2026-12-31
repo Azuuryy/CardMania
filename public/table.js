@@ -52,6 +52,7 @@ export function ruleBook(cfg) {
         esc(cutMatches[cfg.cutMatch ?? 'face']) +
         ' · ' +
         esc(interrupts[cfg.interrupt]) +
+        (cfg.selfCut ? ' · Tu peux aussi couper sur ta propre carte.' : '') +
         '</p>'
       : '') +
     (cfg.drawPolicy

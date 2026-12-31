@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { layout, slot, seat, hit } from '../public/scene/layout.js'
+import { layout, slot, seat, hit, mateSlot, mateAt } from '../public/scene/layout.js'
 import { front, describe, back } from '../public/scene/faces.js'
 import { appended } from '../public/html.js'
 import { presets } from '../public/games.js'
@@ -68,6 +68,46 @@ test('Les adversaires restent à l’écran et séparés, quel que soit le sièg
             assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 44, `${players} joueurs en ${width}`)
         }
       }
+})
+
+test('La main d’un coéquipier tient au-dessus de son portrait, carte par carte', () => {
+  for (const [width, height] of sizes)
+    for (const [players, group] of [
+      [4, 2],
+      [6, 2],
+      [6, 3],
+      [8, 2],
+      [8, 4],
+    ])
+      for (let me = 0; me < players; me++)
+        for (const count of [1, 7, 13, 26]) {
+          const mates = {}
+          for (let i = 0; i < players; i++) if (i !== me && i % group === me % group) mates[i] = count
+          const L = layout({ hand: 7, players, me, mates, dock: width < 700 ? 100 : 60, width, height })
+          const at = `${count} cartes, ${players} joueurs, ${width}×${height}`
+          assert.ok(L.felt.h >= 80 && L.felt.y + L.felt.h < L.top, at + ' : table trop basse')
+          const boxes = Object.keys(mates).map((i) => {
+            const cards = Array.from({ length: count }, (_, k) => mateSlot(L, +i, k))
+            const w = L.cw * cards[0].s
+            assert.ok(w >= 26, at + ' : trop petit ' + w)
+            for (const [k, c] of cards.entries()) {
+              assert.ok(
+                c.x - w / 2 >= 0 && c.x + w / 2 <= L.W && c.y - w * 0.9 >= 0,
+                at + ' : hors écran',
+              )
+              assert.ok(c.y + w * 0.7 <= seat(L, +i).y - 20, at + ' : portrait caché')
+              // The strip left visible designates its card.
+              const last = !cards[k + 1] || cards[k + 1].y - c.y > w * 0.3
+              const x = last ? c.x : (c.x + cards[k + 1].x - w) / 2
+              const found = mateAt(L, x, c.y - w * 0.5)
+              assert.deepEqual(found, { seat: +i, k }, at)
+            }
+            const xs = cards.map((c) => c.x)
+            return [Math.min(...xs) - w / 2, Math.max(...xs) + w / 2]
+          })
+          boxes.sort((a, b) => a[0] - b[0])
+          boxes.slice(1).forEach((b, i) => assert.ok(b[0] >= boxes[i][1], at + ' : mains superposées'))
+        }
 })
 
 test('Chaque carte des 16 jeux a un dessin et une description', () => {

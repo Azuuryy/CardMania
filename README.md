@@ -11,7 +11,13 @@ npm ci
 npm start
 ```
 
-Ouvrir [CardMania en local](http://127.0.0.1:3000). Cliquer sur **Créer un salon**, inviter les autres joueurs puis utiliser **Choisir un jeu**. L’hôte peut changer de jeu dans le salon sans perdre les invités ni les messages. Le catalogue permet aussi de commencer avec un jeu déjà sélectionné. Le code de six caractères permet aussi de rejoindre le salon. Une fois la partie lancée, les nouvelles inscriptions sont fermées.
+Ouvrir [CardMania en local](http://127.0.0.1:3000). Cliquer sur **Créer un salon**, inviter les autres joueurs puis utiliser **Choisir un jeu**. L’hôte peut changer de jeu dans le salon sans perdre les invités ni les messages. Le catalogue permet aussi de commencer avec un jeu déjà sélectionné. Le code de six caractères permet aussi de rejoindre le salon. En fin de manche, **Retour au salon** ramène tout le monde au même endroit, avec le même code, la discussion et le jeu choisi. L’hôte peut aussi cliquer sur **Rejouer** pour redistribuer immédiatement.
+
+Pour regarder, sélectionner **Spectateur** en rejoignant le salon. Une personne qui arrive en cours de partie ou à une table complète devient automatiquement spectatrice. Jusqu’à 24 spectateurs peuvent suivre la table et discuter sans occuper de place. Les mains privées et partagées restent cachées. Cliquer sur l’œil pour voir qui regarde.
+
+Dans le salon, **Prendre une place** permet de rejoindre la prochaine partie et **Passer en spectateur** libère le siège. L’hôte peut passer en spectateur depuis son avatar en confiant le salon à un autre joueur connecté. Le salon ferme quand le dernier joueur humain le quitte.
+
+Dans **Paramètres → Audio**, la musique accompagne les menus et les parties. Par défaut, les trois morceaux se suivent à 30 % du volume. Choisir un titre pour le répéter ou décocher **Musique** pour couper la lecture. Selon le navigateur, elle commence au premier clic ou appui sur une touche.
 
 ## Choisir une table
 
@@ -39,7 +45,7 @@ Glisser une carte dans la main pour la déplacer, y compris pendant le tour des 
 
 Les formats font partie des règles. Dans **Règles → Autour de la table**, cocher ceux que le jeu autorise. Dans le salon, l’hôte choisit l’un d’eux sous le nom du jeu. Chaque place doit être occupée avant le lancement. Cliquer sur une place libre permet de s’y asseoir ou d’y ajouter un robot. L’hôte peut aussi cliquer sur un joueur pour le déplacer, l’échanger ou le retirer, ou mélanger les groupes. Les places restent fixes jusqu’au retour au salon.
 
-Dans **Règles → Règles de table → Mains des coéquipiers**, **Voir les cartes de ses coéquipiers** affiche leurs mains en lecture seule sous la tienne. Cette règle est désactivée par défaut. Les paquets à l’aveugle restent cachés. Une victoire directe ou la première place donne la victoire à l’équipe du gagnant. Le décompte des points additionne les scores des membres. Les mises et les jetons restent individuels.
+Dans **Règles → Règles de table → Mains des coéquipiers**, **Voir les cartes de ses coéquipiers** affiche leurs mains en lecture seule au-dessus de leur portrait. Survoler ou toucher une carte l’agrandit. Pendant son tour, la carte que choisit un joueur se soulève : ses coéquipiers la voient si les mains sont partagées, les autres voient seulement le nombre de cartes choisies. Cette règle est désactivée par défaut. Les paquets à l’aveugle restent cachés. Une victoire directe ou la première place donne la victoire à l’équipe du gagnant. Le décompte des points additionne les scores des membres. Les mises et les jetons restent individuels.
 
 Pour créer une carte, ouvrir **Créer un jeu → Tilt ! → Cartes → Carte action**. La carte et sa règle sont ajoutées tout de suite. Donner un nom comme « Feu », choisir **Faire piocher au suivant**, indiquer 3 et choisir un pictogramme. L’action possède son propre identifiant et peut être renommée sans casser la règle. Elle se décline par couleur ou se joue en joker. Dans un jeu classique, elle peut aussi être liée à une carte existante, comme le huit du 8 américain. Cliquer sur une couleur permet de changer son nom et sa teinte. Enregistrer pour retrouver la variante dans **Mes jeux** sur ce navigateur. Les pictogrammes proviennent de [Lucide](https://lucide.dev/) et sont servis localement avec leur [licence](/icons-license).
 
@@ -52,7 +58,7 @@ Ouvrir `/?exemple=reactions` dans un nouvel onglet pour modifier **Tilt ! · Ré
 - **Partie → Pioche** permet de limiter la pioche aux effets, de piocher librement ou seulement sans pose légale. Choisir ensuite la fin du tour, la dernière carte reçue, toute pose légale ou la pioche jusqu’à une pose possible. « Terminer mon tour » évite de se coucher.
 - **Règles → Quand je pose** → carte action → **Faire piocher au suivant**. Cocher **Cumulable** pour ouvrir **Réponses autorisées**. Activer le cumul sur les cartes de réponse, puis les cocher sur la carte qui accepte ces réponses. Le choix est indépendant dans chaque sens. Dans l’exemple, Pioche double accepte une autre Pioche double ou Onde (+4). Seule Onde répond à Onde. La suite +2, +2, +4 impose donc huit cartes si personne ne répond. Décocher la réponse facultative oblige à répondre quand c’est possible.
 - **Contestable** est indépendant de **Cumulable**. Ajouter des conditions avec **+ Condition** puis choisir **Toutes les conditions** ou **Au moins une condition**. La main est vérifiée avant la pose. La carte posée compte dans la taille de la main mais ne sert jamais de preuve pour la couleur, la valeur ou le type de carte. Pour chaque verdict, **+ Sous-action** ajoute un effet immédiat du catalogue. Les effets se jouent dans l’ordre avant le règlement de la pioche et du tour. Lui seul peut contester, avant d’accepter ou de répondre. Le serveur conserve le verdict en privé jusqu’à la contestation.
-- **Voir la main d’un joueur** montre les cartes en éventail sur la table pendant la durée choisie. En règle ordinaire, choisir le voisin suivant ou précédent dans le sens du jeu. En contestation, choisir qui regarde la main de l’autre. Les autres sièges ne reçoivent que le nombre de cartes pour cette animation. La main est figée au moment de l’effet. Cliquer sur le décompte pour la ranger plus tôt sur son écran.
+- **Voir la main d’un joueur** montre les cartes en éventail sur la table pendant la durée choisie. En règle ordinaire, choisir le voisin suivant ou précédent dans le sens du jeu. En contestation, choisir qui regarde la main de l’autre. Les autres sièges ne reçoivent que le nombre de cartes pour cette animation. Quand le joueur qui conteste regarde la main de l’auteur, il voit les cartes à la pose, sans la carte jouée ni les cartes piochées depuis. Pour les autres consultations, la main est figée au moment de l’effet. Cliquer sur le décompte pour la ranger plus tôt sur son écran.
 - Dans l’exemple, le joueur qui conteste voit la main de l’auteur pendant cinq secondes. Si l’auteur d’Onde avait la couleur, il pioche quatre cartes. Sinon, le joueur qui conteste pioche le cumul et deux cartes de plus, puis perd son tour. Seul le dernier ajout est contesté. Les pioches précédentes restent dues et la couleur choisie reste active. Essayer `/?exemple=reactions&contestation=justifiee` ou `/?exemple=reactions&contestation=refusee` pour commencer directement à ce moment.
 - **Règles → Règles de table → Annonce obligatoire** permet de définir l’annonce, son seuil, son délai, les joueurs autorisés à signaler et les pénalités. Dans l’exemple, clique sur « Une carte ! » avant la pose, même avant de sélectionner la carte. Seule une pose qui te laisse une carte publie l’annonce. Piocher ou passer annule la préparation. Après la pose, il est trop tard. Le bouton « Contester » reste visible et s’active en cas d’oubli jusqu’au prochain coup. Les deux cartes de pénalité ne changent ni le tour ni le cumul en cours.
 
@@ -104,6 +110,7 @@ Ce sont des variantes de démonstration. Le tarot s’appuie sur le [règlement 
 Dans **Règles → Règles de table → Tours, passes et coupes** ou **Partie → Passer son tour**, les jeux au tour par tour avec au moins deux joueurs, sans phases, qui remplacent la pile à chaque pose proposent les options suivantes.
 
 - **Coupe hors tour** est désactivée par défaut. Choisir la reprise après la personne qui coupe ou après la première pose de la série. Si A joue, C coupe et D coupe à son tour, la reprise se fait après D ou après A, dans le sens courant.
+- **Autoriser la coupe sur sa propre carte** permet de couper juste après sa propre pose, avant que le joueur suivant réponde. Par exemple, avec deux 5 rouges, poser le premier puis sélectionner le second et cliquer sur **Couper**. La case est décochée par défaut. Un cumul en attente reste réservé au joueur visé.
 - **Carte identique** demande aussi la même famille ou couleur. Prévoir plusieurs exemplaires de la carte. **Même valeur ou même action** autorise une autre famille si les conditions de pose le permettent. Sélectionner une carte puis **Couper**, ou la déposer directement. La coupe porte sur une carte seule et reste possible jusqu’à la réponse du joueur suivant. Le serveur accepte le premier coup valide reçu pour la révision en cours.
 - **Passer un tour** autorise un retour dans le même pli. **Passer jusqu’à la relance** écarte le joueur du pli en cours. **Se coucher** retire le joueur jusqu’à la prochaine distribution. **Forfait** termine la manche en faveur des adversaires. Ces deux derniers choix demandent confirmation et laissent les joueurs dans le salon.
 - Dans les jeux à phases, modifier le coup concerné. Au poker, le retrait de la manche exclut le joueur des mises suivantes, des échanges et du partage du pot. La parole avance uniquement la file des joueurs.
@@ -146,6 +153,20 @@ Depuis le dépôt, lancer `docker compose up --build -d` pour essayer l’image 
 
 - `ghcr.io/azuuryy/cardmania:main` suit la dernière publication réussie.
 - `ghcr.io/azuuryy/cardmania:sha-<SHA complet>` identifie une révision pour revenir en arrière. Pour figer exactement une image, utiliser son digest.
+
+### Choisir la vitesse de publication
+
+Par défaut, les sept suites Chrome se répartissent sur trois machines en parallèle. Le workflow attend la réussite des trois groupes avant de publier. Pour reproduire un groupe en local, lancer `npm run test:e2e:browser`, `npm run test:e2e:table` ou `npm run test:e2e:studio`. La commande `npm run test:e2e` les enchaîne toutes.
+
+Pour publier la dernière révision de `main` sans les tests Chrome, ouvrir **Actions → CardMania → Run workflow**, sélectionner **main**, cocher **Publication rapide sur main (sans tests Chrome)** et confirmer. La même opération est possible avec GitHub CLI depuis le dépôt.
+
+```sh
+gh workflow run cardmania.yml --ref main -f fast=true
+```
+
+Cette option est réservée au lancement manuel sur `main`. Les tests Node, la validation Compose, les contrôles de l’image (HTTP, SQLite, ressources et WebSocket) et la vérification de la révision après déploiement restent actifs. Un défaut d’interface peut donc passer en production. Le redéploiement ferme les salons en mémoire.
+
+Un push normal lance déjà le workflow complet. Pour éviter deux déploiements, ne pas lancer le mode rapide en parallèle. Pour un push direct prévu en mode rapide, inclure [`[skip ci]`](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs) dans le message du dernier commit, pousser sur `main`, puis lancer le workflow manuel. Ce marqueur seul suspend les workflows automatiques du push et ne publie rien. Éviter ce marqueur sur une pull request.
 
 ### Première installation sur Coolify
 

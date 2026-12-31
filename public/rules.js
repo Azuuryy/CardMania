@@ -177,7 +177,7 @@ export function canInterrupt(r, i, card) {
     r.stage === 'play' &&
     r.phase === 'playing' &&
     last?.count === 1 &&
-    last.actor !== i &&
+    (last.actor !== i || r.cfg.selfCut === true) &&
     r.turn !== i &&
     !r.players[i].place &&
     !r.skips?.includes(i) &&
@@ -447,6 +447,10 @@ export function validate(cfg) {
     cfg.cutMatch === undefined ||
       (typeof cfg.cutMatch === 'string' && Object.hasOwn(cutMatches, cfg.cutMatch)),
     'Condition de coupe invalide.',
+  )
+  check(
+    cfg.selfCut === undefined || typeof cfg.selfCut === 'boolean',
+    'Option de coupe sur sa propre carte invalide.',
   )
   if ((cfg.interrupt && cfg.interrupt !== 'off') || ['hand', 'forfeit'].includes(cfg.pass))
     check(

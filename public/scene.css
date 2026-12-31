@@ -147,6 +147,19 @@ body.at-table {
   color: var(--sun);
   letter-spacing: 0.08em;
 }
+.table-bar .watch-count {
+  min-width: 44px;
+  min-height: 44px;
+  gap: 5px;
+  padding: 0 6px;
+  background: transparent;
+  color: var(--sun);
+  font-size: 15px;
+}
+.table-bar .watch-count svg {
+  width: 20px;
+  height: 20px;
+}
 .table-bar .code svg {
   width: 17px;
 }
@@ -196,6 +209,17 @@ aside.panel[hidden] {
 }
 .panel #chat input {
   min-height: 44px;
+}
+.panel .audience {
+  flex: none;
+  max-height: 15%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--card);
+  font-size: 14px;
+}
+.audience b {
+  color: var(--sun);
 }
 .panel-end {
   display: flex;
@@ -608,6 +632,20 @@ html[data-motion='full'] .scene.my-turn .home-seat {
   transform-origin: 50% 130%;
   transform: rotate(calc(var(--k) * 9deg));
 }
+/* A card the player is choosing rises, as in our own hand. */
+.backs .up {
+  z-index: 1;
+  transform: rotate(calc(var(--k) * 9deg)) translateY(-9px);
+  outline: 3px solid var(--sun);
+}
+html[data-motion='full'] .backs .up {
+  animation: pick-up 0.32s cubic-bezier(0.2, 1.65, 0.45, 1);
+}
+@keyframes pick-up {
+  from {
+    transform: rotate(calc(var(--k) * 9deg));
+  }
+}
 /* Next to an edge, the name grows towards the middle. */
 .scene:is(.narrow, .flat) .chair.west .guest {
   left: -22px;
@@ -621,6 +659,20 @@ html[data-motion='full'] .scene.my-turn .home-seat {
   justify-items: end;
 }
 .chair.compact .backs {
+  display: none;
+}
+/* Without room for a fan, only the chosen cards show up beside the portrait. */
+.scene .chair.compact .backs.picking,
+.scene.flat .chairs .backs.picking {
+  display: block;
+  top: -14px;
+  left: 30px;
+  scale: 0.72;
+}
+.scene:is(.narrow, .flat) .chair.east .backs.picking {
+  left: -30px;
+}
+:is(.chair.compact, .scene.flat .chairs) .backs i:not(.up) {
   display: none;
 }
 .chair.compact .guest {
@@ -797,8 +849,7 @@ html[data-motion='full'] .scene.my-turn .home-seat {
   display: block;
   font-size: 13px;
 }
-.group span:not(.mini-card),
-.mate-hand > div {
+.group span:not(.mini-card) {
   display: flex;
   flex-wrap: wrap;
   gap: 3px;
@@ -821,39 +872,6 @@ html[data-motion='full'] .scene.my-turn .home-seat {
 .mini-card svg {
   width: 17px;
 }
-.mates {
-  position: absolute;
-  z-index: 12;
-  left: 10px;
-  bottom: calc(100% - var(--dock-y) + 8px);
-  max-width: min(320px, calc(100% - 20px));
-  max-height: 60%;
-  overflow: auto;
-  touch-action: pan-y;
-  padding: 0 11px;
-  border: 3px solid var(--ink);
-  border-radius: 14px;
-  background: var(--card);
-  color: var(--ink);
-}
-.scene.flat .mates {
-  bottom: 8px;
-}
-.mates[open] {
-  padding-bottom: 10px;
-}
-.mates summary {
-  min-height: 40px;
-  align-content: center;
-  font-weight: 850;
-  cursor: pointer;
-}
-.mate-hand h4 {
-  margin: 4px 0;
-  font-size: 13px;
-  color: inherit;
-}
-
 /* Cards */
 .scene .cards {
   position: absolute;
@@ -975,7 +993,49 @@ html[data-motion='full'] .scene.my-turn .home-seat {
   background: var(--sun);
   white-space: normal;
   overflow-wrap: anywhere;
-  max-width: 46%;
+  max-width: 60%;
+  position: relative;
+  z-index: 1;
+  padding-inline: 15px;
+  font-size: 17px;
+  font-weight: 1000;
+}
+.arm-call svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+/* It stands out while it waits, and calms down once prepared. */
+.scene .calls .arm-call[aria-pressed='false'] {
+  box-shadow:
+    0 4px var(--ink),
+    0 0 0 3px #fffbee,
+    0 0 22px 7px #ffcf34b3;
+}
+html[data-motion='full'] .scene .calls .arm-call[aria-pressed='false'] {
+  animation:
+    reaction-in 0.42s cubic-bezier(0.2, 1.8, 0.4, 1),
+    call-ready 1.5s 0.42s ease-in-out infinite;
+}
+@keyframes call-ready {
+  0%,
+  55%,
+  100% {
+    scale: 1;
+    rotate: 0deg;
+  }
+  12% {
+    scale: 1.09;
+    rotate: -3deg;
+  }
+  24% {
+    scale: 1.09;
+    rotate: 3deg;
+  }
+  36% {
+    scale: 1.05;
+    rotate: -1.5deg;
+  }
 }
 .scene .calls .arm-call[aria-pressed='true'] {
   background: #74efc3;
@@ -1044,12 +1104,11 @@ html[data-motion='full'] .scene :is(.seat-report, .draw-total, .report-call:enab
   translate: -50% 0;
   display: flex;
   align-items: center;
-  gap: 12px;
   width: max-content;
   max-width: min(620px, calc(100% - 44px));
   border-radius: 36px 18px 18px 36px;
   background: var(--ink);
-  padding: 0 6px 0 0;
+  padding: 0 18px 0 0;
   box-shadow: 0 4px 0 #0004;
   pointer-events: none;
 }
@@ -1062,6 +1121,19 @@ html[data-motion='full'] .scene :is(.seat-report, .draw-total, .report-call:enab
   gap: 17px;
   min-width: 0;
   flex: none;
+}
+.watch-eye {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--ink);
+  background: var(--sun);
+}
+.watch-eye svg {
+  width: 24px;
+  height: 24px;
 }
 .self .portrait {
   position: relative;
@@ -1085,42 +1157,50 @@ html[data-motion='full'] .scene :is(.seat-report, .draw-total, .report-call:enab
   padding-inline: 0;
   margin-top: 0;
 }
+/* Lasting facts of the round, in the free corner of the felt. */
 .table-info {
-  display: grid;
-  min-width: 0;
-  justify-items: center;
-  padding-block: 5px;
+  position: absolute;
+  z-index: 4;
+  left: calc(var(--fx) - var(--fw) * 0.37);
+  top: calc(var(--fy) + var(--fh) - 24px);
+  width: max-content;
+  translate: 0 -100%;
+  max-width: calc(var(--fw) * 0.3);
+  pointer-events: none;
 }
 .table-info h3 {
-  max-width: 100%;
-  padding: 7px 14px;
-  border-radius: 13px;
-  background: #ffffff19;
-  color: var(--card);
-  font-weight: 850;
-  font-size: 16px;
-  line-height: 1.15;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-.table-info h3:is(.yes, .win) {
-  background: var(--sun);
-  color: var(--ink);
-}
-.table-info h3.no {
-  background: #ff9c92;
-  color: var(--ink);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .table-info > span {
-  overflow-wrap: anywhere;
-  max-width: 100%;
-  padding: 2px 6px 0;
+  display: block;
+  padding: 4px 11px;
+  border-radius: 11px;
+  background: #161420c9;
+  color: var(--card);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 750;
+  line-height: 1.25;
   text-align: center;
+  overflow-wrap: anywhere;
 }
 .table-info > span:empty {
   display: none;
+}
+.scene.narrow:not(.flat) .table-info {
+  left: var(--fx);
+  top: calc(var(--fy) + var(--fh) - 42px);
+  translate: -50% -100%;
+  width: max-content;
+  max-width: calc(var(--fw) * 0.8);
+}
+.scene:is(.narrow, .flat) .table-info > span {
+  padding: 3px 8px;
+  font-size: 12px;
 }
 .active-tone::before {
   content: '';
@@ -1244,14 +1324,6 @@ html[data-motion='full'] .scene :is(.seat-report, .draw-total, .report-call:enab
 .scene.narrow .self .guest {
   max-width: 78px;
 }
-.scene:is(.narrow, .flat) .table-info h3 {
-  font-size: 14px;
-  padding: 5px 9px;
-  border-radius: 10px;
-}
-.scene:is(.narrow, .flat) .table-info > span {
-  font-size: 12px;
-}
 .scene.narrow .calls {
   max-width: 100%;
   justify-content: center;
@@ -1311,22 +1383,6 @@ html[data-motion='full'] .scene :is(.seat-report, .draw-total, .report-call:enab
 .scene.flat .moves,
 .scene.flat .order-bar {
   justify-content: center;
-}
-/* Keep the portrait and team/score visible. Give long prompts the name's space on small screens. */
-@media (max-width: 375px), (max-height: 360px) {
-  .scene.narrow .home-seat:has(.table-info > span:not(:empty)) .guest:not(:has(small)) {
-    display: none;
-  }
-  .scene.narrow .home-seat {
-    gap: 14px;
-  }
-  .scene.narrow .table-info {
-    padding-block: 2px;
-  }
-  .scene.narrow .table-info h3 {
-    font-size: 13px;
-    padding: 4px 7px;
-  }
 }
 @container (max-width:320px) {
   .scene.narrow .moves :is(.draw-action, .play-action) {
@@ -1511,7 +1567,28 @@ html[data-motion='full'] .wheel > svg {
   font-weight: 1000;
   text-align: center;
 }
-html[data-motion='full'] .impact {
+.impact.callout {
+  font-size: clamp(17px, 2vw, 25px);
+}
+.impact.no {
+  background: #ff9c92;
+}
+.impact.near {
+  padding: 5px 13px;
+  border-width: 3px;
+  max-width: 200px;
+  font-size: 17px;
+}
+html[data-motion='full'] .impact.win {
+  animation: result-in 0.5s cubic-bezier(0.2, 1.8, 0.4, 1);
+}
+@keyframes result-in {
+  from {
+    transform: translate(-50%, -20%) rotate(-16deg) scale(0.2);
+    opacity: 0;
+  }
+}
+html[data-motion='full'] .impact:not(.win) {
   animation: shout 1.25s both;
 }
 @keyframes shout {

@@ -58,6 +58,8 @@ test('SQLite survives a restart and isolates two browsers sharing a name', async
   )
   assert.equal((await first.patch(b, { profile, sound: true })).status, 204)
   await Promise.all([first.patch(a, { handOrder: 'rank' }), first.patch(a, { motion: 'full' })])
+  assert.equal((await first.patch(a, { musicTrack: 'terrasse' })).status, 204)
+  assert.equal((await first.patch(b, { musicTrack: 'playlist' })).status, 204)
   await first.stop()
   const file = readFileSync(filename)
   assert.equal(file.subarray(0, 15).toString(), 'SQLite format 3')
@@ -67,12 +69,13 @@ test('SQLite survives a restart and isolates two browsers sharing a name', async
     profile,
     sound: false,
     music: true,
+    musicTrack: 'terrasse',
     musicVolume: 12,
     effectsVolume: 0,
     handOrder: 'rank',
     motion: 'full',
   })
-  assert.deepEqual(await (await second.get(b)).json(), { profile, sound: true })
+  assert.deepEqual(await (await second.get(b)).json(), { profile, sound: true, musicTrack: 'playlist' })
   await second.stop()
 })
 
@@ -93,6 +96,8 @@ test('Only bounded same-origin preference updates are accepted', async (t) => {
     { seat: 'test' },
     { sound: 1 },
     { music: 'true' },
+    { musicTrack: '../other' },
+    { musicTrack: ['minuit'] },
     { effectsVolume: 101 },
     { musicVolume: -1 },
     { musicVolume: 0.5 },

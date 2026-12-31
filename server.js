@@ -13,6 +13,7 @@ import { nextReaction, inspectionView } from './public/engine.js'
 import { callOptions } from './game.js'
 import { createServer } from 'node:http'
 import { openSettings } from './settings.js'
+import { tracks } from './public/music.js'
 import { randomInt, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { WebSocketServer, WebSocket } from 'ws'
@@ -29,7 +30,10 @@ const files = {
   '/scene/center.js': ['public/scene/center.js', 'text/javascript'],
   '/scene/input.js': ['public/scene/input.js', 'text/javascript'],
   '/audio/cards.wav': ['public/audio/cards.wav', 'audio/wav'],
-  '/audio/derniere-donne.mp3': ['public/audio/derniere-donne.mp3', 'audio/mpeg'],
+  '/music.js': ['public/music.js', 'text/javascript'],
+  ...Object.fromEntries(
+    Object.keys(tracks).map((id) => [`/audio/${id}.mp3`, [`public/audio/${id}.mp3`, 'audio/mpeg']]),
+  ),
   '/scene/effects.js': ['public/scene/effects.js', 'text/javascript'],
   '/gamefile.js': ['public/gamefile.js', 'text/javascript'],
   '/importer.js': ['public/importer.js', 'text/javascript'],
@@ -105,7 +109,16 @@ const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 65536 }
 const send = (ws, data) => {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data))
 }
+const audienceLimit = 24
+const members = (r) => [...r.players, ...r.spectators]
+// Cards being chosen by the player whose turn it is. Only an open hand says which ones.
+function picked(r, me, p) {
+  const live = r.phase === 'playing' && (!r.cfg.turns || r.players[r.turn] === p)
+  const ids = live && p.picked ? p.hand.filter((c) => p.picked.includes(c.id)).map((c) => c.id) : []
+  return r.players.includes(me) && sharedHand(r, me, p) ? ids : ids.length
+}
 function snapshot(r, me) {
+  const seat = r.players.indexOf(me)
   const { code, key, cfg, phase, turn, pile, pot, winner, discard, taker, dog, log, chat, revision } = r
   return {
     code,
@@ -113,7 +126,7 @@ function snapshot(r, me) {
     lastPlay: r.lastPlay,
     matchOnly: r.matchOnly,
     debt: r.debt,
-    inspection: inspectionView(r, r.players.indexOf(me)),
+    inspection: inspectionView(r, seat),
     verdict: r.verdict,
     notices: r.notices,
     pickState: r.players[r.turn] === me ? r.pickState : null,
@@ -141,17 +154,19 @@ function snapshot(r, me) {
     revision,
     log: log.slice(-12),
     stock: r.stock?.length,
-    me: r.players.indexOf(me),
-    hand: r.board?.blind ? [] : me.hand,
+    me: seat,
+    spectators: r.spectators.filter((p) => p.ws).map((p) => p.name),
+    hand: seat < 0 || r.board?.blind ? [] : me.hand,
     players: r.players.map((p) => ({
       name: p.name,
       team: p.team,
-      shared: sharedHand(r, me, p),
+      shared: seat < 0 ? undefined : sharedHand(r, me, p),
       avatar: p.avatar,
       host: r.host === p,
       bot: p.bot,
       online: !!p.ws || p.bot,
       count: p.hand?.length,
+      picked: p === me ? undefined : picked(r, me, p),
       tricks: p.tricks,
       tokens: p.tokens,
       points: p.points,
@@ -160,11 +175,19 @@ function snapshot(r, me) {
     })),
   }
 }
+// Presence and chat must not restart a bot's turn or invalidate an ongoing play.
+function broadcast(r) {
+  for (const p of members(r)) if (p.ws) send(p.ws, { room: snapshot(r, p) })
+}
 function update(r) {
   clearTimeout(r.timer)
   clearTimeout(r.reactionTimer)
   if (!r.players.some((p) => !p.bot)) {
     rooms.delete(r.code)
+    for (const p of r.spectators) {
+      clearTimeout(p.timeout)
+      p.ws?.close(4001, 'Salon fermé')
+    }
     return
   }
   const wake = nextReaction(r)
@@ -175,7 +198,7 @@ function update(r) {
       update(r)
     }, wake.delay)
   r.log = r.log.slice(-30)
-  for (const p of r.players) if (p.ws) send(p.ws, { room: snapshot(r, p) })
+  broadcast(r)
   if (r.phase === 'playing' && r.players[r.turn]?.bot) {
     r.timer = setTimeout(
       () => {
@@ -194,6 +217,10 @@ function update(r) {
 }
 function leave(r, p) {
   clearTimeout(p.timeout)
+  if (r.spectators.includes(p)) {
+    r.spectators.splice(r.spectators.indexOf(p), 1)
+    return broadcast(r)
+  }
   if (!r.players.includes(p)) return
   r.players.splice(r.players.indexOf(p), 1)
   if (p === r.host) r.host = r.players.find((q) => q.ws) || r.players.find((q) => !q.bot)
@@ -201,6 +228,29 @@ function leave(r, p) {
   r.log.push(p.name + ' a quitté le salon.')
   r.revision++
   update(r)
+}
+function changeRole(r, p, { op, successor, team }) {
+  check(r.phase === 'lobby', 'Attends le retour au salon.')
+  if (op === 'watch') {
+    check(r.players.includes(p))
+    check(r.spectators.length < audienceLimit, 'Trop de spectateurs.')
+    if (p === r.host) {
+      const next = r.players.find((q) => q !== p && q.ws)
+      check(next && r.players.indexOf(next) === successor, 'Le prochain hôte a changé. Réessaie.')
+      r.host = next
+    }
+    r.players.splice(r.players.indexOf(p), 1)
+    p.team = undefined
+    r.spectators.push(p)
+  } else {
+    check(r.spectators.includes(p))
+    check(r.players.length < limit(r.cfg), 'Toutes les places sont prises.')
+    if (team != null) check(Number.isInteger(team) && spaces(r)[team] > 0, 'Équipe complète.')
+    r.spectators.splice(r.spectators.indexOf(p), 1)
+    if (team == null) joinTeam(r, p)
+    else p.team = team
+    r.players.push(p)
+  }
 }
 function lobby(r) {
   Object.assign(r, {
@@ -223,8 +273,26 @@ function lobby(r) {
     log: [],
     stock: [],
     winner: null,
+    result: '',
+    color: null,
+    bid: -1,
+    taker: null,
+    call: null,
+    pot: 0,
+    discard: 0,
+    direction: 1,
   })
-  for (const p of r.players) p.hand = []
+  for (const p of r.players)
+    Object.assign(p, {
+      picked: [],
+      hand: [],
+      won: [],
+      place: 0,
+      tricks: 0,
+      tokens: 0,
+      points: 0,
+      folded: false,
+    })
 }
 function newCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -260,18 +328,21 @@ wss.on('connection', (ws, req) => {
         check(['create', 'join', 'resume'].includes(op))
         if (op === 'resume') {
           r = rooms.get(m.code)
-          const seat = r?.players.find((q) => !q.bot && q.token === m.token)
+          const seat = r && members(r).find((q) => !q.bot && q.token === m.token)
           if (!seat || seat.ws) return send(ws, { expired: true })
           clearTimeout(seat.timeout)
           p = seat
+          p.picked = []
           p.ws = ws
         } else {
           const name = clean(m.name, 18)
+          let watch = false
           if (op === 'create') {
             check(rooms.size < 500, 'Serveur complet.')
             r = {
               code: newCode(),
               players: [],
+              spectators: [],
               key: m.key ?? null,
               cfg: m.key == null ? null : settings(m.key, m.cfg),
               chat: [],
@@ -282,8 +353,8 @@ wss.on('connection', (ws, req) => {
           } else {
             r = rooms.get(m.code)
             check(r, 'Salon introuvable. Vérifie le code.')
-            check(r.phase === 'lobby', 'Partie déjà lancée.')
-            check(r.players.length < limit(r.cfg), 'Salon complet.')
+            watch = m.watch === true || r.phase !== 'lobby' || r.players.length >= limit(r.cfg)
+            if (watch) check(r.spectators.length < audienceLimit, 'Trop de spectateurs.')
           }
           p = {
             name,
@@ -292,10 +363,13 @@ wss.on('connection', (ws, req) => {
             token: randomUUID(),
             hand: [],
           }
-          joinTeam(r, p)
-          r.players.push(p)
-          r.host ??= p
-          r.revision++
+          if (watch) r.spectators.push(p)
+          else {
+            joinTeam(r, p)
+            r.players.push(p)
+            r.host ??= p
+            r.revision++
+          }
           send(ws, { session: { code: r.code, token: p.token } })
         }
       } else if (op === 'leave') {
@@ -303,11 +377,31 @@ wss.on('connection', (ws, req) => {
         r = p = null
         return send(ws, { left: true })
       } else if (op === 'chat') {
-        r.chat.push({ name: p.name, text: clean(m.text, 180) })
+        r.chat.push({ name: p.name, text: clean(m.text, 180), watching: r.spectators.includes(p) })
         r.chat = r.chat.slice(-35)
+        return broadcast(r)
+      } else if (op === 'pick') {
+        // A choice in progress is not a move: a late one is ignored, the revision stays.
+        const ids = Array.isArray(m.ids) ? m.ids : []
+        if (r.phase !== 'playing' || !r.players.includes(p) || (ids.length && m.revision !== r.revision))
+          return
+        const next = p.hand.filter((c) => ids.includes(c.id)).map((c) => c.id)
+        if (next.join() === (p.picked || []).join()) return
+        p.picked = next
+        for (const q of members(r)) if (q !== p && q.ws) send(q.ws, { room: snapshot(r, q) })
+        return
       } else {
         check(m.revision === r.revision, 'La table a changé. Réessaie.')
-        if (op === 'act') act(r, p, m)
+        if (op === 'watch' || op === 'sit') {
+          changeRole(r, p, m)
+          r.revision++
+          return update(r)
+        }
+        check(r.players.includes(p), 'Tu es spectateur.')
+        if (op === 'back') {
+          check(r.phase === 'finished', 'La manche est encore en cours.')
+          lobby(r)
+        } else if (op === 'act') act(r, p, m)
         else if (op === 'team') changeTeam(r, p, m)
         else {
           check(p === r.host, 'Action réservée à l’hôte.')
@@ -315,6 +409,7 @@ wss.on('connection', (ws, req) => {
           else if (op === 'start') {
             check(r.cfg, 'Choisis un jeu avant de lancer la partie.')
             check(r.phase !== 'playing' && r.players.every((q) => q.ws || q.bot))
+            for (const q of r.players) q.picked = []
             deal(r)
           } else {
             check(r.phase === 'lobby')
@@ -352,6 +447,7 @@ wss.on('connection', (ws, req) => {
         }
         r.revision++
       }
+      if (r.spectators.includes(p)) return broadcast(r)
       update(r)
     } catch (e) {
       send(ws, { error: e.constructor === Error ? e.message : 'Demande invalide.' })
@@ -361,7 +457,7 @@ wss.on('connection', (ws, req) => {
     if (!p) return
     p.ws = null
     p.timeout = setTimeout(() => leave(r, p), 60000)
-    update(r)
+    broadcast(r)
   })
 })
 setInterval(() => {

@@ -227,7 +227,8 @@ function tableRules(cfg, sel, teams) {
     `<button type="button" class="rule" data-cmd="${cmd}" aria-pressed="${sel?.type === cmd}"><b>${title}</b><span>${esc(detail)}</span></button>`
   const turns = [cfg.turns ? 'Chacun son tour' : 'Tous en même temps']
   if (cfg.turns && cfg.pass !== 'none') turns.push(passes[cfg.pass])
-  if (cfg.interrupt && cfg.interrupt !== 'off') turns.push('Coupe hors tour')
+  if (cfg.interrupt && cfg.interrupt !== 'off')
+    turns.push(cfg.selfCut ? 'Coupe hors tour, même sur sa propre carte' : 'Coupe hors tour')
   const a = cfg.announcement
   const options = [tile('turns', 'Tours, passes et coupes', turns.join(' · '))]
   if (teams)

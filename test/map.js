@@ -475,6 +475,7 @@ async function sizes() {
       await p.selectOption('[name=pass]', 'forfeit')
       await p.selectOption('[name=interrupt]', 'origin')
       await p.selectOption('[name=cutMatch]', 'rank')
+      await p.locator('[name=selfCut]').press('Space')
       await check('tours')
       await p.keyboard.press('Escape')
       assert.equal(await p.evaluate(() => document.activeElement.dataset.cmd), 'turns')
@@ -484,6 +485,7 @@ async function sizes() {
       await p.keyboard.press('Escape')
       await cmd(p, 'turns')
       assert.equal(await p.inputValue('[name=cutMatch]'), 'rank')
+      assert.equal(await p.isChecked('[name=selfCut]'), true)
       await p.keyboard.press('Escape')
       for (const tab of ['deck', 'setup', 'contracts']) {
         await cmd(p, 'tab:' + tab)

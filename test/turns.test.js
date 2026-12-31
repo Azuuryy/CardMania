@@ -135,6 +135,38 @@ test('Coupe sur une carte identique · le serveur, la main et le dépôt appliqu
   assert.equal(r.turn, 3)
   assert.equal(r.pile[0].owner, 2)
 })
+test('Couper sa propre carte est facultatif et respecte la reprise et la carte demandée', () => {
+  for (const selfCut of [undefined, false, true]) {
+    const r = cutGame('cutter', { selfCut })
+    const p = r.players[0]
+    const copy = { ...p.hand[0], id: 501 }
+    p.hand.push(copy)
+    play(r, 0)
+    const m = read(view(r, 0), [copy.id])
+    assert.equal(m.cutting, !!selfCut)
+    if (!selfCut) {
+      assert.throws(() => play(r, 0, 1, 1), /Attends ton tour/)
+      continue
+    }
+    assert.deepEqual([...playableCards(m)], [copy.id])
+    assert.throws(() => play(r, 0, 2))
+    copy.symbol = 'Bleu'
+    assert.throws(() => play(r, 0, 1, 1))
+    copy.symbol = 'Rouge'
+    play(r, 0, 1, 1)
+    assert.equal(r.turn, 1)
+    assert.equal(r.pile.at(-1).id, copy.id)
+  }
+  for (const mode of ['origin', 'cutter']) {
+    const r = cutGame(mode, { selfCut: true, cutMatch: 'rank' })
+    r.players[2].hand.push({ ...r.players[2].hand[0], symbol: 'Bleu', id: 502 })
+    play(r, 0)
+    play(r, 2)
+    play(r, 2, 1, 1)
+    assert.equal(r.turn, mode === 'origin' ? 1 : 3)
+    assert.equal(r.lastPlay.origin, 0)
+  }
+})
 test('Coupe · conserver le premier auteur sur toute la chaîne, fermer après pioche', () => {
   const r = cutGame('origin')
   play(r, 0)
@@ -244,10 +276,22 @@ test('Poker · se coucher exclut de l’échange et du pot, y compris au tour su
   )
 })
 test('Les réglages passent par un fichier de jeu, les choix inconnus sont refusés', () => {
-  const cfg = { ...presets.president, interrupt: 'origin', cutMatch: 'rank', pass: 'hand' }
+  const cfg = {
+    ...presets.president,
+    interrupt: 'origin',
+    cutMatch: 'rank',
+    selfCut: true,
+    pass: 'hand',
+  }
   const file = pack({ key: 'president', cfg })
   assert.deepEqual(unpack(file).cfg, JSON.parse(JSON.stringify(cfg)))
-  for (const bad of [{ interrupt: '?' }, { cutMatch: '?' }, { pass: '?' }, { turns: false }])
+  for (const bad of [
+    { interrupt: '?' },
+    { cutMatch: '?' },
+    { selfCut: 'true' },
+    { pass: '?' },
+    { turns: false },
+  ])
     assert.throws(() => settings('libre', { ...cfg, ...bad }))
 })
 test('Le 2 ne se substitue pas à la réponse imposée mais ferme dès le premier saut', () => {

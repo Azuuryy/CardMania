@@ -176,7 +176,7 @@ export const titleOf = (c, cfg) =>
 export const describe = (c, cfg) => esc(titleOf(c, cfg))
 export const face = (c, cfg) =>
   `<span class="card-face" role="img" aria-label="${describe(c, cfg)}">${front(c, cfg)}</span>`
-// A small label standing for a card in lists: exposed groups, hands of team-mates.
+// A small label standing for a card in lists, such as exposed groups.
 export function mini(c, cfg) {
   const isRed = c.symbol === '♥' || c.symbol === '♦'
   const paint = cfg.colors ? (c.type === 'wild' ? '#5429a6' : paintAt(cfg, c.suit)) : white

@@ -1,5 +1,5 @@
 import { limit, required, format, available } from './teams.js'
-import { ordered } from './desk.js'
+import { glyph, ordered } from './desk.js'
 import { logo, icon, hero, tile, avatar, colors } from './art.js'
 import { presets, items, upgrade, blank } from './games.js'
 import { disputeText, consequence } from './rulemap.js'
@@ -11,6 +11,7 @@ import { esc, btn, appended } from './html.js'
 import { mount } from './scene/scene.js'
 import { mountLobby } from './scene/lobby.js'
 import { motion } from './scene/motion.js'
+import { tracks, validTrack } from './music.js'
 import { setAudio, clickSound, cardSound } from './scene/effects.js'
 import { pack, unpack, freeTitle, fileName } from './gamefile.js'
 import { importForm, bindImport } from './importer.js'
@@ -22,6 +23,7 @@ function cachedSettings() {
     'profile',
     'sound',
     'music',
+    'musicTrack',
     'musicVolume',
     'effectsVolume',
     'tableTheme',
@@ -55,6 +57,7 @@ function cachedSettings() {
         value <= 100
       )
         values[key] = value
+      else if (key === 'musicTrack' && validTrack(value)) values.musicTrack = value
       else if (key === 'tableTheme' && Object.hasOwn(styles, value)) values.tableTheme = value
       else if (key === 'motion' && ['system', 'full', 'reduced'].includes(value)) values.motion = value
       else if (key === 'handOrder' && ['', 'rank', 'suit'].includes(value)) values.handOrder = value
@@ -153,7 +156,8 @@ let profile = preferences.profile ?? {
 }
 let mix = {
   sound: preferences.sound ?? true,
-  music: preferences.music ?? false,
+  music: preferences.music ?? true,
+  musicTrack: validTrack(preferences.musicTrack) ? preferences.musicTrack : 'playlist',
   effectsVolume: preferences.effectsVolume ?? 75,
   musicVolume: preferences.musicVolume ?? 30,
 }
@@ -324,6 +328,7 @@ function showPreferences() {
   const readMix = (data) => ({
     sound: !!data.sounds,
     music: !!data.music,
+    musicTrack: data.musicTrack,
     effectsVolume: +data.effectsVolume,
     musicVolume: +data.musicVolume,
   })
@@ -359,8 +364,16 @@ function showPreferences() {
       .join('')}</div></fieldset>
     <fieldset class="audio-settings"><legend>Audio</legend>
      ${channel('sound', 'Effets sonores', 'effectsVolume')}
-     ${channel('music', 'Musique de table', 'musicVolume')}
-     <small>Dernière donne · Jazz de bar. Active la musique pour l’écouter ici et en partie.</small>
+     ${channel('music', 'Musique', 'musicVolume')}
+     <label>Musique des menus et des parties
+      <select name="musicTrack">
+        <option value="playlist">Tous les morceaux à la suite</option>
+        ${Object.entries(tracks)
+          .map(([id, title]) => `<option value="${id}" ${mix.musicTrack === id ? 'selected' : ''}>${esc(title)}</option>`)
+          .join('')}
+      </select>
+     </label>
+     <small>Choisis un morceau pour l’écouter en boucle.</small>
     </fieldset>
     ${submit('Appliquer')}
    </form>`,
@@ -387,7 +400,7 @@ function showPreferences() {
       target.nextElementSibling.textContent = target.value + ' %'
       if (+target.value) target.closest('.audio-pref').querySelector('[type=checkbox]').checked = true
     }
-    setAudio(readMix(fields(form)), true)
+    setAudio(readMix(fields(form)))
     if (target.name === 'effectsVolume' || target.name === 'sounds') cardSound('up')
   }
   modal.addEventListener('close', () => setAudio(mix), { once: true })
@@ -516,10 +529,12 @@ function join(code = '') {
   show(
     'Rejoindre un salon',
     `<form><label>Code du salon<input name="code" class="code" placeholder="ABC123" required minlength="6" maxlength="6" autocomplete="off" autofocus value="${esc(code.slice(0, 6))}"></label>
-    ${nameInput()}${submit(icon('enter') + 'Rejoindre')}</form>`,
-    ({ name, code }) => {
+    ${nameInput()}<label>Participer en tant que<select name="role"><option value="player">Joueur</option><option value="watch">Spectateur</option></select></label>
+    <small>Si la table est complète ou la partie déjà lancée, tu rejoindras en spectateur.</small>
+    ${submit(icon('enter') + 'Rejoindre')}</form>`,
+    ({ name, code, role }) => {
       updateProfile(name)
-      send({ op: 'join', code: code.trim().toUpperCase(), ...profile })
+      send({ op: 'join', code: code.trim().toUpperCase(), watch: role === 'watch', ...profile })
     },
   )
 }
@@ -629,7 +644,7 @@ function openPage() {
           ? ''
           : `<h3>Discussion</h3><div class="chat" aria-live="polite"></div>
       <form id="chat"><input id="msg" aria-label="Message" maxlength="180" required placeholder="Écrire un message…" autocomplete="off" value="${esc(draft)}"><button class="tool send" aria-label="Envoyer le message">${icon('send')}</button></form>
-      <div class="panel-end"></div>`
+      <div class="audience" tabindex="-1" hidden></div><div class="panel-end"></div>`
       }
     </aside></div>`
   document.body.classList.add('at-table')
@@ -720,13 +735,31 @@ function displayPlay(fresh = false) {
   const mode = Array.isArray(ordering) ? '' : ordering
   if (fresh || view.stage !== 'play' || view.phase !== 'playing') armed = false
   scene.update({ ...view, armed }, { selected, order, mode, fresh })
+  sharePick(view)
+}
+// The others see a card rise while we choose. An older server does not announce `picked`.
+let pickShown = '',
+  pickTimer
+function sharePick(view) {
+  clearTimeout(pickTimer)
+  if (practice || view.me < 0 || !view.players.some((p) => p.picked !== undefined)) return
+  const live = view.phase === 'playing' && (!view.cfg.turns || view.turn === view.me)
+  const ids = live ? [...selected] : []
+  const key = ids.length ? view.revision + ':' + ids : ''
+  if (key === pickShown) return
+  pickTimer = setTimeout(() => {
+    if (!room || ws.readyState !== WebSocket.OPEN) return
+    pickShown = key
+    ws.send(JSON.stringify({ op: 'pick', ids, revision: view.revision }))
+  }, 70)
 }
 const panelOpen = () => !$('#panel')?.hidden
 function tableHeader(title, middle, end) {
   const news = practice ? 0 : unread
+  const audience = practice ? 0 : room?.spectators?.length
   write(
     $('header'),
-    `<div class="table-bar"><div class="where">${middle}<h2>${title}</h2></div><div class="end">${end}
+    `<div class="table-bar"><div class="where">${middle}<h2>${title}</h2></div><div class="end">${audience ? btn('audience', glyph('eye') + audience, 'watch-count', 'aria-controls="panel" aria-label="Spectateurs (' + audience + ')" title="Voir les spectateurs"') : ''}${end}
     ${btn('panel', icon('chat') + (news > 0 ? '<b class="unread">' + news + '</b>' : ''), 'tool', `aria-expanded="${panelOpen()}" aria-controls="panel" aria-label="${practice ? 'Activité' : 'Discussion et activité'}${news > 0 ? ' · ' + news + ' non lu' + (news > 1 ? 's' : '') : ''}" title="${practice ? 'Activité' : 'Discussion'}"`)}
     ${tool('settings', 'gear', 'Paramètres')}${screenButton()}</div></div>`,
   )
@@ -820,14 +853,19 @@ function practiceMove(move) {
   }
 }
 function drawPanel() {
-  const { log, chat, code, phase } = room
+  const { log, chat, code, phase, spectators = [] } = room
+  const audience = $('.audience')
+  audience.hidden = !spectators.length
+  write(audience, '<b>Spectateurs (' + spectators.length + ')</b> · ' + spectators.map(esc).join(', '))
   unread = panelOpen() ? 0 : unread + appended(heard, chat).length
   heard = chat
   roomHeader()
   write($('#panel .feed'), feed(log))
   const box = $('#panel .chat')
   const text =
-    chat.map((m) => `<p><b>${esc(m.name)}</b> ${esc(m.text)}</p>`).join('') || '<p>Aucun message.</p>'
+    chat
+      .map((m) => `<p><b>${esc(m.name)}${m.watching ? ' · spectateur' : ''}</b> ${esc(m.text)}</p>`)
+      .join('') || '<p>Aucun message.</p>'
   if (box.written !== text) {
     write(box, text)
     box.scrollTop = box.scrollHeight
@@ -835,7 +873,7 @@ function drawPanel() {
   write(
     $('.panel-end'),
     btn('copy', 'Inviter · ' + code + icon('copy'), 'soft') +
-      (isHost() && phase !== 'lobby' ? btn('reset', 'Retour au salon', 'soft') : ''),
+      (isHost() && phase === 'playing' ? btn('reset', 'Retour au salon', 'soft') : ''),
   )
 }
 function renderTable(fresh, presenceOnly = false) {
@@ -873,15 +911,30 @@ function syncConnection() {
       '<small role="status" class="connection">Connexion au serveur…</small>',
     )
 }
+function clearRoom() {
+  sessionStorage.removeItem('seat')
+  history.replaceState(null, '', '/')
+  draft = ''
+  selected = []
+  room = null
+  pending = false
+  modal.close()
+  home()
+}
 function connect() {
   clearTimeout(reconnect)
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws')
   ws.onopen = () => {
+    pickShown = ''
     syncConnection()
     const session = JSON.parse(sessionStorage.getItem('seat') || 'null')
     if (session) send({ op: 'resume', ...session })
   }
-  ws.onclose = () => {
+  ws.onclose = (event) => {
+    if (event.code === 4001) {
+      clearRoom()
+      toast('Le dernier joueur a quitté le salon.')
+    }
     syncConnection()
     pending = false
     if (room) toast('Connexion perdue. Reconnexion…')
@@ -896,14 +949,7 @@ function connect() {
     }
     if (data.session) sessionStorage.setItem('seat', JSON.stringify(data.session))
     if (data.left || data.expired) {
-      sessionStorage.removeItem('seat')
-      history.replaceState(null, '', '/')
-      draft = ''
-      selected = []
-      room = null
-      pending = false
-      modal.close()
-      home()
+      clearRoom()
       if (data.expired) toast('Session expirée ou déjà ouverte.')
     }
     if (data.room) {
@@ -972,7 +1018,7 @@ function act(action, extra = {}) {
   if (action !== 'report') armed = false
   return practice ? practiceMove(move) : send({ op: 'act', ...move })
 }
-const isHost = () => room.players[room.me].host
+const isHost = () => room.players[room.me]?.host
 document.addEventListener('change', ({ target: el }) => {
   if (room?.phase !== 'lobby') return
   if (el.id !== 'team-mode') return
@@ -1006,6 +1052,9 @@ document.addEventListener('click', async (e) => {
     i = Number(n)
   const state = practice ? practice.view() : room
   switch (op) {
+    case 'audience':
+      if (!panelOpen()) togglePanel()
+      return $('.audience')?.focus()
     case 'panel':
       return togglePanel()
     case 'motion':
@@ -1032,10 +1081,10 @@ document.addEventListener('click', async (e) => {
       const debt = state.debt
       if (!debt?.dispute || debt.id !== i || debt.target !== state.me) return
       const { dispute, value, total } = debt
-      const revision = state.revision
       return confirmAction(
-        'Contester la pioche de ' + value + ' ?',
-        'Est-ce que ' +
+        'Contester le dernier +' + value + ' ?',
+        (total > value ? 'Cumul de ' + total + ' cartes. Seul le dernier ajout est contesté.<br><br>' : '') +
+          'Est-ce que ' +
           esc(state.players[debt.actor].name) +
           ' avait ' +
           esc(disputeText(state.cfg, dispute, debt)) +
@@ -1047,7 +1096,8 @@ document.addEventListener('click', async (e) => {
         'Confirmer la contestation',
         () => {
           const latest = practice ? practice.view() : room
-          if (latest?.debt?.id !== i || latest.revision !== revision || latest.code !== state.code)
+          // A report may update the table while the same penalty is still open.
+          if (latest?.debt?.id !== i || latest.debt.target !== latest.me || latest.code !== state.code)
             return toast('Cette contestation a expiré.')
           act('dispute', { reaction: i })
         },
@@ -1117,7 +1167,7 @@ document.addEventListener('click', async (e) => {
     case 'help':
       return show(
         'Comment jouer ?',
-        `<p>Crée un salon et copie le lien pour tes amis. L’hôte peut choisir ou changer le jeu tant que la partie n’a pas commencé. Ils peuvent aussi saisir le code à six caractères.</p><p>Utilise le filtre « Avec robots » pour jouer seul. Les commandes changent selon le jeu. Glisse une carte pour ranger ta main ou dépose-la sur la table pour jouer. Si elle est sélectionnée, les autres cartes sélectionnées la suivent. Au Kems et au Speed, vise une carte au centre. Tu peux aussi cliquer puis utiliser les boutons.</p><p>Dans le salon, clique sur une place libre pour t’y asseoir ou, si tu es l’hôte, pour ajouter un robot. L’hôte clique sur un joueur pour le déplacer ou le retirer. Dans « Règles », choisis les formats d’équipes dans « Autour de la table » et la visibilité des mains dans « Règles de table ».</p><p>Dans l’atelier, clique sur le titre en haut pour renommer le jeu. « Cartes » montre le paquet : tape une valeur puis Entrée pour l’ajouter, glisse sa case pour changer sa force, clique sur une couleur pour changer son nom ou sa teinte. « Carte action » crée une carte avec son effet et son pictogramme. « Partie » montre la table au début de la manche et « Contrats » les points et les enchères.</p><p>« Enregistrer » garde le jeu dans « Mes jeux », sur ce navigateur. Exporte-le en fichier ou en texte pour le donner à quelqu’un ou le retrouver ailleurs. Les salons sont temporaires. Après une coupure, tu as une minute pour revenir.</p>`,
+        `<p>Crée un salon et copie le lien pour tes amis. L’hôte peut choisir ou changer le jeu tant que la partie n’a pas commencé. Ils peuvent aussi saisir le code à six caractères. Une partie en cours se rejoint en spectateur. À la fin, un joueur peut ramener tout le monde au salon avec le même lien. Les spectateurs peuvent alors prendre une place libre.</p><p>Utilise le filtre « Avec robots » pour jouer seul. Les commandes changent selon le jeu. Glisse une carte pour ranger ta main ou dépose-la sur la table pour jouer. Si elle est sélectionnée, les autres cartes sélectionnées la suivent. Au Kems et au Speed, vise une carte au centre. Tu peux aussi cliquer puis utiliser les boutons.</p><p>Dans le salon, clique sur une place libre pour t’y asseoir ou, si tu es l’hôte, pour ajouter un robot. L’hôte clique sur un joueur pour le déplacer ou le retirer. Dans « Règles », choisis les formats d’équipes dans « Autour de la table » et la visibilité des mains dans « Règles de table ».</p><p>Dans l’atelier, clique sur le titre en haut pour renommer le jeu. « Cartes » montre le paquet : tape une valeur puis Entrée pour l’ajouter, glisse sa case pour changer sa force, clique sur une couleur pour changer son nom ou sa teinte. « Carte action » crée une carte avec son effet et son pictogramme. « Partie » montre la table au début de la manche et « Contrats » les points et les enchères.</p><p>« Enregistrer » garde le jeu dans « Mes jeux », sur ce navigateur. Exporte-le en fichier ou en texte pour le donner à quelqu’un ou le retrouver ailleurs. Les salons sont temporaires. Après une coupure, tu as une minute pour revenir.</p>`,
       )
     case 'new':
       return choose(true)
@@ -1197,12 +1247,31 @@ document.addEventListener('click', async (e) => {
     case 'exit':
       return confirmAction(
         'Quitter le salon ?',
-        room.phase === 'playing'
+        room.phase === 'playing' && room.me >= 0
           ? 'La manche prendra fin pour tout le monde.'
           : 'Tu quitteras cette table.',
         'Quitter',
         () => send({ op: 'leave' }),
       )
+    case 'watch': {
+      if (!isHost()) return send({ op })
+      const next = room.players.find((p) => !p.host && !p.bot && p.online)
+      if (!next) return toast('Un autre joueur doit reprendre le salon.')
+      const revision = room.revision
+      return confirmAction(
+        'Passer en spectateur ?',
+        esc(next.name) + ' devient l’hôte. Tu pourras reprendre une place libre dans le salon.',
+        'Passer en spectateur',
+        () => {
+          if (revision !== room.revision) return toast('Le salon a changé. Réessaie.')
+          send({ op, successor: room.players.indexOf(next) })
+        },
+      )
+    }
+    case 'sit':
+      return send({ op, team: n == null ? undefined : i })
+    case 'back':
+      return send({ op })
     case 'reset':
       return confirmAction(
         'Retour au salon ?',

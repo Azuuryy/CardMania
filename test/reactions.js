@@ -224,7 +224,11 @@ async function multi() {
   await waitForHand(c, 6)
   await a.locator('[data-action=draw]:enabled').click()
   await action(a, 'finish')
-  await b.locator('[data-action=draw]:enabled').waitFor()
+  // The host needs the new revision before sending the next lobby command.
+  await Promise.all([
+    a.locator('[data-action=finish]').waitFor({ state: 'detached' }),
+    b.locator('[data-action=draw]:enabled').waitFor(),
+  ])
   // Arm before choosing a card. It stays private, and drawing cancels it.
   async function reset() {
     if (!(await a.locator('[data-action=reset]').isVisible()))
@@ -254,7 +258,10 @@ async function multi() {
   }
   await a.locator('.hand-card').first().dragTo(a.locator('.felt'), { force: true })
   await Promise.all([
-    c.locator('.table-info').getByText(/Une carte !/).waitFor(),
+    c
+      .locator('.table-info')
+      .getByText(/Une carte !/)
+      .waitFor(),
     waitForHand(a, 1),
   ])
   assert.ok(await c.locator('.report-call').isDisabled())
@@ -268,25 +275,27 @@ async function multi() {
   await press(a, 'play')
   await Promise.all([c.locator('.report-call:enabled').waitFor(), waitForHand(a, 1)])
   assert.equal(await a.locator('[data-action^=announce-], .arm-call').count(), 0)
-  await c.locator('.report-call').click()
-  await waitForHand(a, 3)
   await b.getByText('Piocher 2', { exact: true }).waitFor()
   assert.ok(observed && !leaked)
   assert.equal(await a.locator('[data-action^=dispute-]').count(), 0)
   await b.locator('[data-action^=dispute-]').click()
   await b.getByText(/Tu pioches 4/).waitFor()
+  // Reporting the missed announcement neither expires the dispute nor changes its evidence.
+  await c.locator('.report-call').click()
+  await waitForHand(a, 3)
+  await b.locator('.chair[data-seat="0"] .badge', { hasText: /^3$/ }).waitFor({ state: 'attached' })
   await submit(b)
   await waitForHand(a, 5)
   await b.locator('[data-action=draw]:enabled').waitFor()
   await Promise.all(users.map((p) => p.locator('.inspection:not([hidden])').waitFor()))
   assert.equal(looks.size, 3)
   assert.equal(leaked, false)
-  assert.equal(looks.get(1).cards.length, 3)
+  assert.equal(looks.get(1).cards.length, 1)
   for (const p of [a, c]) {
-    assert.equal(await p.locator('.look-card .back-fill').count(), 3)
+    assert.equal(await p.locator('.look-card .back-fill').count(), 1)
     assert.equal(await p.locator('.look-card .front svg').count(), 0)
   }
-  assert.equal(await b.locator('.look-card .front svg').count(), 3)
+  assert.equal(await b.locator('.look-card .front svg').count(), 1)
   await Promise.all([shot(b, 'look'), shot(c, 'hidden')])
   await choose(b)
   await b.locator('.inspection').waitFor({ state: 'hidden', timeout: 6500 })

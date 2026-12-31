@@ -24,6 +24,7 @@ export function lobbySeats({ cfg, me, players }) {
     const shown = Math.min(room, players.length < 2 ? 2 : 1)
     list = [...seats, ...Array.from({ length: shown }, () => ({ free: true }))]
   }
+  if (me < 0) return list
   const at = list.findIndex((s) => s.i === me)
   return [...list.slice(at), ...list.slice(0, at)]
 }
@@ -50,12 +51,17 @@ export function mountLobby(root) {
         .querySelector(focused.action ? `[data-action="${focused.action}"]` : 'button')
         ?.focus({ preventScroll: true })
   }
-  const isHost = () => room.players[room.me].host
+  const isHost = () => room.players[room.me]?.host
 
   function menuFor(seat) {
     const { cfg, players, me } = room,
       host = isHost()
     if (seat.free) {
+      if (me < 0)
+        return (
+          '<strong>Place libre</strong>' +
+          entry(seat.team == null ? 'sit' : 'sit-' + seat.team, 'enter', 'Prendre cette place')
+        )
       const mine = seat.team != null && players[me].team !== seat.team
       const robot = !host
         ? ''
@@ -91,7 +97,11 @@ export function mountLobby(root) {
             : '',
         )
     const robot = p.bot && host ? entry('remove-' + i, 'close', 'Retirer le robot') : ''
-    const all = moves.join('') + swaps.join('') + robot
+    const watch =
+      i === me && host && players.some((q) => q !== p && q.online && !q.bot)
+        ? entry('watch', 'users', 'Passer en spectateur')
+        : ''
+    const all = moves.join('') + swaps.join('') + robot + watch
     return all && `<strong>${esc(p.name)}</strong>${all}`
   }
   function drawSeats() {
@@ -179,9 +189,24 @@ export function mountLobby(root) {
             ? `${players.length} joueur${players.length > 1 ? 's' : ''} sur ${limit(cfg)}. ${players.length > 1 ? 'Vous pouvez' : 'Tu peux'} commencer.`
             : `${players.find((p) => p.host).name} va lancer la partie.`
     const note = $('.foot p')
-    if (note.textContent !== text) note.textContent = text
-    put($('.launch'), host && cfg ? btn('start', icon('play') + 'Lancer la partie', 'key main') : '')
-    const go = $('.launch button')
+    const watching = room.me < 0
+    const full = players.length >= limit(cfg)
+    const n = room.spectators?.length || 0
+    const message = watching
+      ? 'Spectateur · ' + (full ? 'Table complète' : 'Une place est libre')
+      : text + (n ? ' · ' + n + ' spectateur' + (n > 1 ? 's' : '') : '')
+    if (note.textContent !== message) note.textContent = message
+    put(
+      $('.launch'),
+      host
+        ? cfg
+          ? btn('start', icon('play') + 'Lancer la partie', 'key main')
+          : ''
+        : watching
+          ? btn('sit', icon('enter') + 'Prendre une place', 'key main', full ? 'disabled' : '')
+          : btn('watch', icon('users') + 'Passer en spectateur', 'key'),
+    )
+    const go = $('.launch [data-action=start]')
     if (go) go.disabled = missing > 0 || !!away
   }
   const samePlayer = (a, b) => a?.name === b?.name && a?.avatar === b?.avatar && a?.bot === b?.bot
