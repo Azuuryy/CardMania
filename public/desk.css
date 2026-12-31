@@ -102,9 +102,6 @@ svg.glyph {
     font-size: 12px;
   }
 }
-.sample-walnut {
-  background: radial-gradient(ellipse at center, #a24d31, #673325 56%, #dbb773 57%, #2b1812 61%);
-}
 @media (max-width: 600px) {
   .studio .maker .grid-fields {
     grid-template-columns: 1fr;

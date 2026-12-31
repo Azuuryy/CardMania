@@ -17,21 +17,23 @@ Ouvrir [CardMania en local](http://127.0.0.1:3000). Cliquer sur **Créer un salo
 
 **Club** est le style initial. Depuis l’accueil, le salon ou la partie, ouvre **Paramètres → Style de table**, choisis un aperçu et clique sur **Appliquer**. Les autres joueurs gardent leur style. La préférence est enregistrée dans le navigateur. Les cartes sélectionnées et la partie restent en place.
 
-**Essayer une table** lance une démo à quatre avec trois robots. **Réinitialiser** rétablit la donne de départ. Sur Club, Noyer et Braise, les flèches indiquent le sens du jeu et l’avatar éclairé indique qui joue. Chaque éventail adverse affiche jusqu’à neuf dos. Le compteur donne toujours le nombre réel de cartes. La pioche est cliquable.
+**Essayer une table** lance une démo à quatre avec trois robots. **Réinitialiser** rétablit la donne de départ. La table occupe toute la fenêtre. Le bouton de discussion ouvre l’activité et les messages, avec une pastille pour les non lus. Les flèches tournent dans le sens du jeu et l’avatar éclairé indique qui joue. Chaque éventail adverse affiche jusqu’à neuf dos. Le compteur donne toujours le nombre réel de cartes. La pioche est cliquable.
 
-| Table  | Présentation                                            | Lien sur le port par défaut                  |
-| ------ | ------------------------------------------------------- | -------------------------------------------- |
-| Club   | Feutre vert, bord en relief, joueurs autour de la table | [Club](http://127.0.0.1:3000/?proto=club)    |
-| Noyer | Plateau de bois et dos de cartes bordeaux | [Noyer](http://127.0.0.1:3000/?proto=walnut) |
-| Braise | Tapis orangé et reflets rouges                          | [Braise](http://127.0.0.1:3000/?proto=ember) |
-| Pop    | Aplats et contours marqués                              | [Pop](http://127.0.0.1:3000/?proto=pop)      |
-| Orbite | Perspective CSS et plateau lumineux                     | [Orbite](http://127.0.0.1:3000/?proto=orbit) |
+| Table  | Présentation                        | Lien sur le port par défaut                  |
+| ------ | ----------------------------------- | -------------------------------------------- |
+| Club   | Tapis vert, bord orange, dos rouges | [Club](http://127.0.0.1:3000/?proto=club)    |
+| Noyer  | Tapis cuivré, bord de bois          | [Noyer](http://127.0.0.1:3000/?proto=walnut) |
+| Braise | Tapis orange, fond bordeaux         | [Braise](http://127.0.0.1:3000/?proto=ember) |
+| Pop    | Tapis violet, bord rose             | [Pop](http://127.0.0.1:3000/?proto=pop)      |
+| Orbite | Tapis bleu, bord vert d’eau         | [Orbite](http://127.0.0.1:3000/?proto=orbit) |
 
 Les boutons **Valeur** et **Famille** (ou **Couleur**) trient la main localement. Un second clic sur le même bouton rétablit l’ordre initial. La préférence reste active entre les parties.
 
-Le bouton **Plein écran** près des paramètres masque la discussion et l’activité. Utiliser **Échap** ou le bouton en haut à droite pour les retrouver.
+Le bouton **Plein écran** près des paramètres masque aussi l’en-tête. Utiliser **Échap** ou le bouton en haut à droite pour le retrouver.
 
-Glisser une carte dans la main pour la déplacer, y compris pendant le tour des autres. Au clavier, utiliser Alt + flèche gauche ou droite sur une carte active. L’ordre manuel reste local à la manche. Déposer sur la table pour jouer la carte ou sa sélection. Au Kems et au Speed, viser une carte du centre. Le clic et les commandes restent disponibles. Les animations respectent la préférence de réduction des mouvements.
+Glisser une carte dans la main pour la déplacer, y compris pendant le tour des autres. Au clavier, utiliser Alt + flèche gauche ou droite sur une carte active. L’ordre manuel reste local à la manche. Déposer sur la table pour jouer la carte ou sa sélection. Au Kems et au Speed, viser une carte du centre. Le clic et les commandes restent disponibles. Sur téléphone, faire glisser le doigt le long de la main pour parcourir les cartes, puis tirer vers le haut pour en prendre une. Échap annule un déplacement.
+
+**Paramètres → Animations** propose Système, Complètes ou Réduites. Système suit la préférence de l’appareil. Si celle-ci réduit les mouvements, un message unique propose de les activer dans le jeu seulement.
 
 ### Jouer en équipes
 
@@ -94,7 +96,7 @@ Toutes les règles actives **Avant de jouer** doivent être satisfaites. Les rè
 
 Déplacer les règles numérotées par leur poignée, avec les flèches du clavier ou les boutons Monter et Descendre. Une règle **ordonnée** laisse continuer les suivantes, qui voient ses effets. Une règle **prioritaire** interrompt la suite si elle se déclenche. Quand une valeur, une couleur ou une carte action disparaît, ses règles sont désactivées. Rétablir la valeur ou choisir une autre cible les réactive, sauf si elles étaient déjà désactivées manuellement.
 
- Une victoire ou un décompte final arrête la résolution. Un effet de pioche automatique ne redéclenche pas la règle de pioche. Les consignes libres sont informatives.
+Une victoire ou un décompte final arrête la résolution. Un effet de pioche automatique ne redéclenche pas la règle de pioche. Les consignes libres sont informatives.
 
 Le moteur contrôle la structure et les limites de chaque configuration. Des règles contradictoires peuvent tout de même bloquer une partie. Les robots ne cherchent pas toutes les combinaisons possibles. Ils sont proposés pour les jeux au tour par tour sans collecte manuelle.
 
@@ -145,4 +147,8 @@ npm run test:e2e
 
 Le second test démarre un serveur temporaire et utilise Chrome installé localement via Playwright. La variable `BROWSER_CHANNEL` permet de choisir un autre canal installé. Les captures restent dans `.test-output/`.
 
-Le serveur et les essais locaux partagent `public/engine.js` et `public/rules.js`. Les modèles dans `public/games.js` sont des configurations sérialisables. Le serveur valide les paramètres dans `game.js` et transmet les états privés dans `server.js`. L’atelier est dans `public/studio.js`, le rendu de la table dans `public/table.js` et les parcours dans `public/app.js`. Les dessins SVG originaux sont dans `public/art.js`. DM Sans est servie localement depuis Fontsource sous licence OFL 1.1.
+Le serveur et les essais locaux partagent `public/engine.js` et `public/rules.js`. Les modèles dans `public/games.js` sont des configurations sérialisables. Le serveur valide les paramètres dans `game.js` et transmet les états privés dans `server.js`. L’atelier est dans `public/studio.js`, la partie locale et le texte des règles dans `public/table.js` et les parcours dans `public/app.js`.
+
+La table est dans `public/scene/` : `layout.js` calcule les positions, `motion.js` anime les cartes, `faces.js` les dessine, `center.js` traduit l’état du jeu en affichage, `input.js` gère la souris, le doigt et le clavier, `scene.js` relie le tout. Une carte garde le même élément pendant toute la manche. Tout nouveau fichier de `public/` doit aussi être déclaré dans `server.js`.
+
+Les dessins SVG originaux sont dans `public/art.js`. DM Sans est servie localement depuis Fontsource sous licence OFL 1.1.

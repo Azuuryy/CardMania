@@ -34,7 +34,6 @@ const files = {
   '/icons-license': ['node_modules/lucide-static/LICENSE', 'text/plain'],
   '/desk.js': ['public/desk.js', 'text/javascript'],
   '/desk.css': ['public/desk.css', 'text/css'],
-  '/grain.svg': ['public/grain.svg', 'image/svg+xml'],
   '/library.js': ['public/library.js', 'text/javascript'],
   '/workshop.js': ['public/workshop.js', 'text/javascript'],
   '/formats.js': ['public/formats.js', 'text/javascript'],

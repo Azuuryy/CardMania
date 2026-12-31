@@ -7,6 +7,7 @@ export function layout({
   me = 0,
   stock = false,
   tray = false,
+  empty = false,
   slots = 0,
   dock = 60,
   width,
@@ -76,9 +77,13 @@ export function layout({
     scale,
     slots,
     stock: { x: px - cw * scale * (narrow ? 1.45 : 1.75), y: cy, s: scale * 0.92 },
-    tray: beside
-      ? { x: cx + felt.w * 0.1, y: felt.y + 30, w: felt.w * 0.34, h: felt.h - 60 }
-      : { x: cx - felt.w * 0.42, y: felt.y + felt.h * 0.57, w: felt.w * 0.84, h: felt.h * 0.36 },
+    // With nothing left in the middle, the lists may use the whole felt.
+    tray:
+      below && empty
+        ? { x: cx - felt.w * 0.4, y: felt.y + 44, w: felt.w * 0.8, h: Math.max(60, felt.h - 78) }
+        : beside
+          ? { x: cx + felt.w * 0.1, y: felt.y + 30, w: felt.w * 0.34, h: felt.h - 60 }
+          : { x: cx - felt.w * 0.42, y: felt.y + felt.h * 0.57, w: felt.w * 0.84, h: felt.h * 0.36 },
   }
 }
 const inRow = (L, row) => Math.min(L.per, L.hand - row * L.per)

@@ -99,6 +99,7 @@ export function mount(root, { act, select, sort, toast }) {
       me: view.me,
       stock: m.stock,
       tray: m.rows.length > 0 || !!m.result,
+      empty: !view.pile.length && !m.covered,
       slots: m.slots,
       dock: flat ? 0 : el.dock.offsetHeight,
       width,

@@ -3,6 +3,9 @@ body {
   --ink: #161420;
   --card: #fffbee;
   --sun: #ffda47;
+}
+body,
+.sample-club {
   --floor: #14483d;
   --floor2: #185347;
   --cloth: #35b98a;
@@ -11,7 +14,8 @@ body {
   --rim2: #c9762a;
   --back: #ff6c5e;
 }
-body[data-table='walnut'] {
+body[data-table='walnut'],
+.sample-walnut {
   --floor: #3b2330;
   --floor2: #45293a;
   --cloth: #d98a55;
@@ -20,7 +24,8 @@ body[data-table='walnut'] {
   --rim2: #5d2d22;
   --back: #69dfbe;
 }
-body[data-table='ember'] {
+body[data-table='ember'],
+.sample-ember {
   --floor: #6b1a35;
   --floor2: #7a203e;
   --cloth: #ff7f50;
@@ -29,7 +34,8 @@ body[data-table='ember'] {
   --rim2: #d1932a;
   --back: #7a5cf0;
 }
-body[data-table='pop'] {
+body[data-table='pop'],
+.sample-pop {
   --floor: #7d3f9e;
   --floor2: #8a4aac;
   --cloth: #b098ff;
@@ -38,7 +44,8 @@ body[data-table='pop'] {
   --rim2: #cf5a94;
   --back: #58aaff;
 }
-body[data-table='orbit'] {
+body[data-table='orbit'],
+.sample-orbit {
   --floor: #1d1a4b;
   --floor2: #26225c;
   --cloth: #5866ea;
@@ -266,6 +273,7 @@ body.full-table .exit-screen {
   box-shadow: 0 5px 0 var(--ink);
 }
 .notice p {
+  color: var(--ink);
   font-weight: 750;
 }
 .at-table #toast:not(:empty) {
@@ -1127,4 +1135,45 @@ html[data-motion='full'] .impact {
     transform: translate(-50%, -110%) rotate(-3deg) scale(0.9);
     opacity: 0;
   }
+}
+
+/* Style thumbnails share the colours of the table they stand for. */
+.sample {
+  height: 86px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  isolation: isolate;
+  background: var(--floor);
+}
+.sample::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 14% 7%;
+  border: 3px solid var(--ink);
+  border-radius: 40px;
+  background: var(--cloth);
+  box-shadow:
+    inset 0 0 0 5px var(--rim),
+    inset 0 0 0 7px var(--ink);
+}
+.sample i {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 42px;
+  border: 2px solid var(--ink);
+  border-radius: 5px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 21px;
+  font-style: normal;
+  transform: rotate(-15deg);
+}
+.sample i + i {
+  margin-left: -9px;
+  color: #e73646;
+  transform: rotate(12deg) translateY(-2px);
 }
