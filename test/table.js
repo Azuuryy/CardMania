@@ -721,9 +721,27 @@ async function announcement() {
     [844, 390],
   ]) {
     await p.setViewportSize({ width, height })
-    await p.waitForTimeout(200)
-    const box = await arm.boundingBox()
-    assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width, 'annonce en ' + width)
+    await p.locator(height < 430 ? '#play.flat' : '#play.narrow:not(.flat)').waitFor()
+    // Check the hit target at entry and at both extremes of the pulse, even on a slow runner.
+    for (const ms of [0, 200, 600, 780, 1245]) {
+      const box = await arm.evaluate((el, time) => {
+        for (const animation of el.getAnimations({ subtree: true })) {
+          animation.pause()
+          animation.currentTime = time
+        }
+        const { x, y, width, height } = el.getBoundingClientRect()
+        return { x, y, width, height }
+      }, ms)
+      assert.ok(
+        box.height >= 44 &&
+          box.width >= 44 &&
+          box.x >= 0 &&
+          box.x + box.width <= width &&
+          box.y >= 0 &&
+          box.y + box.height <= height,
+        `annonce en ${width}×${height} à ${ms} ms · ${JSON.stringify(box)}`,
+      )
+    }
     await p.screenshot({ path: `.test-output/annonce-${width}.png` })
   }
   await p.evaluate(async () => (await import('/scene/motion.js')).motion.set('reduced'))

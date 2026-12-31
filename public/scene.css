@@ -1012,7 +1012,8 @@ html[data-motion='full'] .backs .up {
     0 0 0 3px #fffbee,
     0 0 22px 7px #ffcf34b3;
 }
-html[data-motion='full'] .scene .calls .arm-call[aria-pressed='false'] {
+/* Move the icon and label while keeping the touch target fixed. */
+html[data-motion='full'] .scene .calls .arm-call[aria-pressed='false'] > :is(svg, span) {
   animation:
     reaction-in 0.42s cubic-bezier(0.2, 1.8, 0.4, 1),
     call-ready 1.5s 0.42s ease-in-out infinite;
