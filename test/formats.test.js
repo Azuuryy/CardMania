@@ -65,11 +65,14 @@ test('Paires retirées et tirage chez un autre joueur', () => {
 test('Le huit choisit la famille, Écho permet de rejouer', () => {
   for (const [key, value] of [
     ['huit', '8'],
-    ['prisme', '12'],
+    ['prisme', 'Écho'],
   ]) {
     const r = game(key)
     const p = r.players[0]
-    p.hand[0].value = value
+    const action = [...r.stock, ...r.pile, ...r.players.flatMap((q) => q.hand)].find(
+      (c) => c.value === value,
+    )
+    p.hand[0] = { ...action, id: p.hand[0].id }
     r.pile[0].symbol = p.hand[0].symbol
     act(r, p, { action: 'play', ids: [p.hand[0].id] })
     assert.equal(r.turn, 0)

@@ -267,26 +267,33 @@ export const presets = {
   },
   prisme: {
     ...base,
-    title: 'Prisme',
+    title: 'Tilt !',
     hand: 7,
-    ranks: '1 2 3 4 5 6 7 8 9 10 11 12 13 14 15',
-    suits: '● ▲ ◆ ✦',
+    ranks: '1 2 3 4 5 6 7 8 9 10 11',
+    suits: 'Rouge Bleu Jaune Vert',
+    actionCards: [
+      { id: 'echo', name: 'Écho', copies: 1, icon: 'rotate-ccw' },
+      { id: 'pause', name: 'Pause', copies: 1, icon: 'ban' },
+      { id: 'reverse', name: 'Inversion', copies: 1, icon: 'repeat-2' },
+      { id: 'draw', name: 'Pioche double', copies: 1, icon: '' },
+      { id: 'free', name: 'Libre', copies: 3, neutral: true, icon: 'palette' },
+    ],
     draw: true,
     recycle: true,
     flip: true,
     colors: true,
-    extras: [{ symbol: '✧', ranks: 'Libre', type: 'wild', copies: 3 }],
+    extras: [],
     notes:
-      'Associe couleur ou valeur. Le 12 te fait rejouer, le 13 saute un tour, le 14 inverse le sens et le 15 fait piocher deux cartes au suivant. Une étoile libre change la couleur. Piocher termine ton tour. Vide ta main pour gagner.',
+      'Vide ta main en posant une carte de même couleur, de même numéro ou de même action. Le joker Libre te permet de choisir la prochaine couleur. Si tu pioches, ton tour se termine. Retrouve les effets des cartes dans les règles.',
     rules: [
       guard('Une carte à la fois', [['count', 1]]),
-      guard('Associer une couleur ou une valeur', [['matchSuit'], ['matchRank'], ['wild']], true),
+      guard('Même couleur, numéro ou action', [['matchSuit'], ['matchRank'], ['wild']], true),
       after('Remporter la manche', [['left', 0]], [['win']]),
-      after('Sauter un tour', [['value', '13']], [['skip']]),
-      after('Inverser le sens', [['value', '14']], [['reverse']]),
-      after('Faire piocher deux cartes', [['value', '15']], [['nextDraw', 2]]),
-      after('Choisir la couleur', [['wild']], [['choose']]),
-      after('Écho · rejouer', [['value', '12']], [['again']]),
+      after('Sauter un tour', [['card', 'pause']], [['skip']]),
+      after('Inverser le sens', [['card', 'reverse']], [['reverse']]),
+      after('Faire piocher deux cartes', [['card', 'draw']], [['nextDraw', 2]]),
+      after('Choisir la couleur', [['card', 'free']], [['choose']]),
+      after('Écho · rejouer', [['card', 'echo']], [['again']]),
     ],
   },
   libre: {
@@ -304,6 +311,7 @@ export const presets = {
   belote: {
     ...base,
     title: 'Belote',
+    teamFormat: '2v2',
     min: 4,
     max: 4,
     hand: 8,
@@ -314,7 +322,7 @@ export const presets = {
     trumpPoints: 'V=20 9=14',
     auction: items(base.suits).map((name) => ({ name, factor: 1, stock: 'keep' })),
     notes:
-      'Par équipes face à face. Chacun peut passer ou choisir l’atout. La première prise clôt les enchères. Fournis la couleur, coupe si les adversaires sont maîtres et monte à l’atout si possible. Dix points au dernier pli. L’équipe preneuse doit dépasser la défense. Une donne sans annonces ni primes.',
+      'Par équipes de deux. Chacun peut passer ou choisir l’atout. La première prise clôt les enchères. Fournis la couleur, coupe si les adversaires sont maîtres et monte à l’atout si possible. Dix points au dernier pli. L’équipe preneuse doit dépasser la défense. Une donne sans annonces ni primes.',
     rules: [
       guard('Une carte par tour', [['count', 1]]),
       guard('Fournir la couleur demandée', [['follow']]),
@@ -346,6 +354,11 @@ export const presets = {
   huit: {
     ...base,
     title: '8 américain',
+    actionCards: [
+      { id: 'change', name: 'Huit', face: '8', icon: 'palette', copies: 1 },
+      { id: 'double', name: 'As', face: 'A', icon: 'layers-plus', copies: 1 },
+      { id: 'pause', name: 'Valet', face: 'V', icon: 'ban', copies: 1 },
+    ],
     max: 6,
     ranks: standard,
     hand: 7,
@@ -358,9 +371,9 @@ export const presets = {
       guard('Une carte par tour', [['count', 1]]),
       guard('Même famille, même valeur ou huit', [['matchSuit'], ['matchRank'], ['value', '8']], true),
       after('Finir sa main', [['left', 0]], [['win']]),
-      after('Changer de famille', [['value', '8']], [['choose']]),
-      after('Faire piocher deux cartes', [['value', 'A']], [['nextDraw', 2]]),
-      after('Sauter un tour', [['value', 'V']], [['skip']]),
+      after('Changer de famille', [['card', 'change']], [['choose']]),
+      after('Faire piocher deux cartes', [['card', 'double']], [['nextDraw', 2]]),
+      after('Sauter un tour', [['card', 'pause']], [['skip']]),
     ],
   },
   rami: {
@@ -425,6 +438,7 @@ export const presets = {
   kems: {
     ...base,
     title: 'Kems',
+    teamFormat: '2v2',
     min: 4,
     max: 4,
     hand: 4,
@@ -432,7 +446,7 @@ export const presets = {
     turns: false,
     ...programs.market,
     notes:
-      'Ton partenaire est en face. Convenez en privé d’un signe. Sélectionne une carte de ta main puis touche une carte du centre pour échanger. Quand ton partenaire signale un carré, annonce Kems. Contre si un adversaire a un carré. Une erreur donne la victoire à l’autre équipe. Quatre votes renouvellent le centre.',
+      'Repère ton partenaire grâce à la lettre de ton équipe. Convenez en privé d’un signe. Sélectionne une carte de ta main puis touche une carte du centre pour échanger. Quand ton partenaire signale un carré, annonce Kems. Contre si un adversaire a un carré. Une erreur donne la victoire à l’autre équipe. Quatre votes renouvellent le centre.',
   },
   speed: {
     ...base,
@@ -460,7 +474,37 @@ export const presets = {
 // Convert saved variants once, without changing the original local storage entry.
 export function upgrade(key, old) {
   if (old.version === 2) {
-    const { format, ...saved } = old
+    const { format, ...saved } = structuredClone(old)
+    // Migrate only the former built-in deck. Leave unrelated custom numbers alone.
+    if (
+      key === 'prisme' &&
+      !saved.actionCards &&
+      saved.ranks === '1 2 3 4 5 6 7 8 9 10 11 12 13 14 15' &&
+      saved.suits === '● ▲ ◆ ✦' &&
+      !saved.points &&
+      saved.extras?.length === 1 &&
+      saved.extras[0].ranks === 'Libre' &&
+      saved.extras[0].type === 'wild' &&
+      !saved.rules.some((r) =>
+        r.when.some((t) => t.test === 'suit' && t.value === saved.extras[0].symbol),
+      )
+    ) {
+      const model = presets.prisme
+      const symbols = items(saved.suits)
+      saved.ranks = model.ranks
+      saved.suits = model.suits
+      saved.actionCards = structuredClone(model.actionCards)
+      for (const a of saved.actionCards) a.copies = a.neutral ? saved.extras[0].copies : saved.copies
+      saved.extras = []
+      const mapping = { 12: 'echo', 13: 'pause', 14: 'reverse', 15: 'draw', Libre: 'free' }
+      for (const r of saved.rules)
+        for (const t of r.when) {
+          if (t.test === 'value' && Object.hasOwn(mapping, t.value)) {
+            t.test = 'card'
+            t.value = mapping[t.value]
+          } else if (t.test === 'suit') t.value = items(saved.suits)[symbols.indexOf(t.value)]
+        }
+    }
     const code = format === 'meld' ? (old.limit ? 'sets' : 'runs') : format
     return {
       opening: [],
@@ -478,12 +522,16 @@ export function upgrade(key, old) {
     if (old.equal) cfg.rules.find((r) => r.when[0].test === 'higher').when[0].test = 'atLeast'
   }
   if (old.mode === 'match') {
+    cfg.actionCards = []
+    if (!old.ranks) cfg.ranks += ' 12 13 14 15'
+    cfg.rules = cfg.rules.slice(0, 6)
     cfg.extras = []
     cfg.rules[1].when = cfg.rules[1].when.filter((c) =>
       c.test === 'matchSuit' ? old.match !== 'rank' : c.test === 'matchRank' && old.match !== 'suit',
     )
     for (const [i, k] of ['skip', 'reverse', 'draw'].entries()) {
       const r = cfg.rules[i + 3]
+      r.when[0].test = 'value'
       if (items(cfg.ranks).includes(old[k])) r.when[0].value = old[k]
       else r.off = true
     }

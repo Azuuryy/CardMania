@@ -200,7 +200,13 @@ export function tile(key) {
     prisme:
       g(80, 124, -26, 0.6, prism('#519dff', '4')) +
       g(197, 119, 24, 0.6, prism(yellow, '2')) +
-      g(136, 102, -6, 0.68, prism('#61d6a5', '7')),
+      g(
+        136,
+        102,
+        -6,
+        0.68,
+        card('#7c64f8', path('M18 -64L-46 6L-7 8L-26 64L49 -13L9 -13L30 -64Z', yellow, ink, 6)),
+      ),
     libre:
       g(124, 109, -14, 0.64, card('#8b77ff', g(0, 0, 0, 0.95, path(spade, white)))) +
       g(189, 76, 15, 1.06, die) +
@@ -221,6 +227,8 @@ export const colors = ['#ffda47', '#bba4ff', '#ff8276', '#69dfbe', '#80bfff', '#
 export const avatar = (i) =>
   svg('0 0 44 44', circle(22, 22, 22, colors[i]) + g(22, 23, i % 2 ? 7 : -7, 0.72, face(ink)))
 const icons = {
+  expand: 'M9 3H3v6M15 3h6v6M21 15v6h-6M3 15v6h6',
+  shrink: 'M3 9h6V3M21 9h-6V3M15 21v-6h6M9 21v-6H3',
   gear: 'M10 2h4l.6 2.4 2 .9 2.2-1.1 2.7 3.2-1.6 2 .4 2.1 2.1 1.3-1.1 4-2.6.1-1.5 1.6.1 2.5-3.8 1.4-1.5-2-2.2-.3-1.9 1.5L4.6 19l.8-2.3-1-2L2 14v-4l2.4-.7 1-2-.8-2.3L8 2.5l1.8 1.4ZM15.6 12a3.6 3.6 0 1 1-7.2 0 3.6 3.6 0 1 1 7.2 0',
   plus: 'M12 5V19M5 12H19',
   enter: 'M14 4H20V20H14M3 12H15M10 7L15 12L10 17',

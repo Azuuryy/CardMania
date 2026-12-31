@@ -11,20 +11,35 @@ npm ci
 npm start
 ```
 
-Ouvrir [CardMania en local](http://127.0.0.1:3000). Choisir Président, créer le salon et ajouter un robot ou ouvrir le lien d’invitation dans une autre fenêtre privée. Le code de six caractères permet aussi de rejoindre le salon. Une fois la partie lancée, les nouvelles inscriptions sont fermées.
+Ouvrir [CardMania en local](http://127.0.0.1:3000). Cliquer sur **Créer un salon**, inviter les autres joueurs puis utiliser **Choisir un jeu**. L’hôte peut changer de jeu dans le salon sans perdre les invités ni les messages. Le catalogue permet aussi de commencer avec un jeu déjà sélectionné. Le code de six caractères permet aussi de rejoindre le salon. Une fois la partie lancée, les nouvelles inscriptions sont fermées.
 
 ## Choisir une table
 
 **Club** est le style initial. Depuis l’accueil, le salon ou la partie, ouvre **Paramètres → Style de table**, choisis un aperçu et clique sur **Appliquer**. Les autres joueurs gardent leur style. La préférence est enregistrée dans le navigateur. Les cartes sélectionnées et la partie restent en place.
 
-**Essayer une table** lance une démo à quatre avec trois robots. **Réinitialiser** rétablit la donne de départ. Sur Club et Braise, les flèches indiquent le sens du jeu et l’avatar éclairé indique qui joue. Chaque éventail adverse affiche jusqu’à neuf dos. Le compteur donne toujours le nombre réel de cartes. La pioche est cliquable.
+**Essayer une table** lance une démo à quatre avec trois robots. **Réinitialiser** rétablit la donne de départ. Sur Club, Noyer et Braise, les flèches indiquent le sens du jeu et l’avatar éclairé indique qui joue. Chaque éventail adverse affiche jusqu’à neuf dos. Le compteur donne toujours le nombre réel de cartes. La pioche est cliquable.
 
 | Table  | Présentation                                            | Lien sur le port par défaut                  |
 | ------ | ------------------------------------------------------- | -------------------------------------------- |
 | Club   | Feutre vert, bord en relief, joueurs autour de la table | [Club](http://127.0.0.1:3000/?proto=club)    |
+| Noyer | Plateau de bois et dos de cartes bordeaux | [Noyer](http://127.0.0.1:3000/?proto=walnut) |
 | Braise | Tapis orangé et reflets rouges                          | [Braise](http://127.0.0.1:3000/?proto=ember) |
 | Pop    | Aplats et contours marqués                              | [Pop](http://127.0.0.1:3000/?proto=pop)      |
 | Orbite | Perspective CSS et plateau lumineux                     | [Orbite](http://127.0.0.1:3000/?proto=orbit) |
+
+Les boutons **Valeur** et **Famille** (ou **Couleur**) trient la main localement. Un second clic sur le même bouton rétablit l’ordre initial. La préférence reste active entre les parties.
+
+Le bouton **Plein écran** près des paramètres masque la discussion et l’activité. Utiliser **Échap** ou le bouton en haut à droite pour les retrouver.
+
+Glisser une carte dans la main pour la déplacer, y compris pendant le tour des autres. Au clavier, utiliser Alt + flèche gauche ou droite sur une carte active. L’ordre manuel reste local à la manche. Déposer sur la table pour jouer la carte ou sa sélection. Au Kems et au Speed, viser une carte du centre. Le clic et les commandes restent disponibles. Les animations respectent la préférence de réduction des mouvements.
+
+### Jouer en équipes
+
+Dans le salon ou dans **Atelier → Partie → Équipes**, choisir un format compatible avec le nombre de joueurs du modèle. Chaque place doit être occupée avant le lancement. Un invité peut rejoindre une équipe libre. L’hôte peut déplacer un joueur ou un robot, échanger deux places ou mélanger les groupes. Les places restent fixes jusqu’au retour au salon.
+
+**Voir les cartes de ses coéquipiers** affiche leurs mains en lecture seule sous la tienne. Cette règle est désactivée par défaut. Les paquets à l’aveugle restent cachés. Une victoire directe ou la première place donne la victoire à l’équipe du gagnant. Le décompte des points additionne les scores des membres. Les mises et les jetons restent individuels.
+
+Pour créer une carte, ouvrir **Créer un jeu → Tilt ! → Carte action**. Donner un nom comme « Feu », sélectionner **Faire piocher au suivant**, indiquer 3 et choisir une icône. **Ajouter au jeu** crée la règle modifiable. L’action possède son propre identifiant et peut être renommée sans casser la règle. Elle se décline par couleur ou se joue en joker. Dans un jeu classique, elle peut aussi être liée à une carte existante, comme le huit du 8 américain. **Cartes → Palette** permet de personnaliser les teintes et leurs noms. Enregistrer pour retrouver la variante dans **Mes jeux** sur ce navigateur. Les pictogrammes proviennent de [Lucide](https://lucide.dev/) et sont servis localement avec leur [licence](/icons-license).
 
 **Atelier** ouvre les règles. Blocs déplie une règle sur place, Liste sépare la navigation et la modification, Flux présente les conditions et actions sur un fil vertical. Le choix de vue est indépendant de la table. Le rendu utilise le DOM, des SVG et des transformations CSS.
 
@@ -34,7 +49,7 @@ Ouvrir [CardMania en local](http://127.0.0.1:3000). Choisir Président, créer l
 | -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | Président      | 2 à 8   | Groupes de même taille, surenchère, passes, relance et classement. Rejouer après la fin applique les échanges automatiques selon les rangs. |
 | Tarot          | 3 à 5   | 78 cartes, quatre enchères, appel à cinq, chien, écart, obligations de couleur et d’atout, plis et seuils du contrat.                       |
-| Prisme         | 2 à 8   | Défausse par valeur ou couleur, joker, pioche, recyclage, inversion, saut de tour et Écho pour rejouer.                                     |
+| Tilt !         | 2 à 8   | Défausse par valeur ou couleur, joker, pioche, recyclage, inversion, saut de tour et Écho pour rejouer.                                     |
 | Table libre    | 1 à 8   | Pioche, pose, ramassage, tours facultatifs et pot à l’amiable.                                                                              |
 | Belote         | 4       | Deux équipes, choix direct de l’atout, obligations, points et dix de der. Une donne sans annonces.                                          |
 | Bataille       | 2 à 6   | Retournement des paquets, égalités et limite de 100 plis réglable.                                                                          |
@@ -73,9 +88,13 @@ Ce sont des variantes de démonstration. Le tarot s’appuie sur le [règlement 
 4. Dans **Règles**, ajouter ou dupliquer une règle. Choisir le déclencheur et combiner les conditions avec **Toutes** ou **Au moins une**. Cliquer sur **Si** pour inverser une condition. Les flèches changent la priorité.
 5. Sélectionner **Tester la partie**, puis **Atelier** pour retrouver le brouillon. **Enregistrer** l’ajoute à **Mes jeux** dans le navigateur. Les règles peuvent aussi être modifiées dans le salon avant la distribution.
 
-Exemple à partir de Prisme · Après une pose, si la valeur est 2 et que le sens est horaire, faire piocher trois cartes au suivant puis sauter son tour. Ajouter ces deux actions à la même règle. La vue de jeu indique les règles déclenchées.
+Dans Tilt !, choisir la carte action « Pioche double » et modifier son effet. Elle peut par exemple faire piocher trois cartes au suivant puis sauter son tour si le jeu tourne dans le sens horaire. Ajouter ces deux actions à la même règle. La vue de jeu indique les règles déclenchées.
 
-Toutes les règles actives **Avant de jouer** doivent être satisfaites. Les autres sont évaluées dans l’ordre et voient les effets des précédentes. Une victoire ou un décompte final arrête la résolution. Un effet de pioche automatique ne redéclenche pas la règle de pioche. Les consignes libres sont informatives.
+Toutes les règles actives **Avant de jouer** doivent être satisfaites. Les règles **universelles** évaluent leurs conditions sur le même état avant les effets ordonnés. L’éditeur et le serveur bloquent les conflits détectés, par exemple passer et rejouer sur le même événement. Le contrôle est prudent et peut refuser des conditions complexes qu’il ne sait pas distinguer.
+
+Déplacer les règles numérotées par leur poignée, avec les flèches du clavier ou les boutons Monter et Descendre. Une règle **ordonnée** laisse continuer les suivantes, qui voient ses effets. Une règle **prioritaire** interrompt la suite si elle se déclenche. Quand une valeur, une couleur ou une carte action disparaît, ses règles sont désactivées. Rétablir la valeur ou choisir une autre cible les réactive, sauf si elles étaient déjà désactivées manuellement.
+
+ Une victoire ou un décompte final arrête la résolution. Un effet de pioche automatique ne redéclenche pas la règle de pioche. Les consignes libres sont informatives.
 
 Le moteur contrôle la structure et les limites de chaque configuration. Des règles contradictoires peuvent tout de même bloquer une partie. Les robots ne cherchent pas toutes les combinaisons possibles. Ils sont proposés pour les jeux au tour par tour sans collecte manuelle.
 
@@ -112,7 +131,7 @@ Sans les deux secrets, seule l’image est publiée. Un seul secret présent pro
 
 ## Exploitation
 
-- Le serveur Node.js expose le site et le WebSocket `/ws` sur la même origine. Il valide les coups et transmet à chaque joueur uniquement sa propre main et l’état public.
+- Le serveur Node.js expose le site et le WebSocket `/ws` sur la même origine. Il valide les coups et transmet à chaque joueur l’état public, sa propre main et, si la règle est activée, celles de ses coéquipiers.
 - Par défaut, `HOST=127.0.0.1` et `PORT=3000`. L’adresse de boucle locale fonctionne uniquement sur la même machine. Pour une instance distante, prévoir un domaine HTTPS et un proxy qui transmet le nom d’hôte et les connexions WebSocket à ce processus. Adapter `HOST` à l’interface interne de l’hébergement.
 - Les salons sont en mémoire dans un processus unique. Un redémarrage les efface. Une déconnexion conserve la place pendant 60 secondes après détection. Quitter ou dépasser ce délai renvoie les participants au salon.
 - Prototype pour parties entre proches. Avant ouverture publique, prévoir des limites par adresse, de la modération, une stratégie de persistance et des tests de charge.

@@ -1,8 +1,13 @@
+import { gestures, capturePositions, animateCards } from './gestures.js'
+import { minimum, limit, required, format, sizes, available, spaces, label } from './teams.js'
+import { announceEffect, ordered } from './desk.js'
 import { logo, icon, hero, tile, avatar, colors } from './art.js'
 import { presets, items, upgrade, blank } from './games.js'
 import { canBot } from './rules.js'
 import { studio } from './studio.js'
 import { table, immersive, seat, ruleBook, toggleCard, sandbox, styles } from './table.js'
+let ordering = localStorage.getItem('handOrder') || ''
+const themeClass = () => (style === 'walnut' ? 'club walnut' : style)
 let style = localStorage.getItem('tableTheme') || 'club',
   practice = null,
   robotTimer = null,
@@ -76,6 +81,7 @@ function show(title, html, form, wide = false) {
   if (!modal.open) modal.showModal()
   modal.scrollTop = 0
   modal.querySelector('[autofocus]')?.focus()
+  syncConnection()
 }
 const settingsButton = () =>
   btn(
@@ -84,6 +90,45 @@ const settingsButton = () =>
     'preferences-button',
     'aria-label="Paramètres" title="Paramètres"',
   )
+document
+  .querySelector('main')
+  .insertAdjacentHTML(
+    'afterend',
+    btn(
+      'collapse',
+      icon('shrink'),
+      'exit-screen',
+      'title="Quitter le plein écran" aria-label="Quitter le plein écran"',
+    ),
+  )
+let oldScroll = 0
+const expanded = () => document.body.classList.contains('full-table')
+function closeTable() {
+  if (!expanded()) return
+  document.body.classList.remove('full-table')
+  if (document.fullscreenElement === document.documentElement) document.exitFullscreen().catch(() => {})
+  window.scrollTo(0, oldScroll)
+  $('header [data-action=fullscreen]')?.focus({ preventScroll: true })
+}
+async function expandTable() {
+  if (!$('#play')) return
+  oldScroll = window.scrollY
+  document.body.classList.add('full-table')
+  window.scrollTo(0, 0)
+  $('.exit-screen').focus({ preventScroll: true })
+  try {
+    if (document.fullscreenEnabled) await document.documentElement.requestFullscreen()
+  } catch {
+    // Embedded browsers can keep the same layout without native fullscreen.
+  }
+}
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) closeTable()
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !modal.open && !document.body.classList.contains('holding')) closeTable()
+})
+const screenButton = () => tool('fullscreen', 'expand', 'Plein écran')
 function preferences() {
   show(
     'Paramètres',
@@ -123,14 +168,15 @@ function header() {
   $('header').innerHTML = `<div class="wrap row">
     ${btn(room ? 'exit' : 'home', logo + 'CardMania', 'brand')}
     ${room ? '' : `<nav>${btn('home', 'Jouer', saved ? '' : 'active')}${btn('saved', 'Mes jeux', saved ? 'active' : '')}${btn('compare', 'Essayer une table', 'compare')}</nav>`}
-    <div class="end">${settingsButton()}${tool('help', 'help', 'Aide')}
+    <div class="end">${room && room.phase !== 'lobby' ? screenButton() : ''}${settingsButton()}${tool('help', 'help', 'Aide')}
     ${room ? btn('exit', icon('back') + 'Quitter', 'soft') : btn('profile', avatar(profile.avatar) + '<span>' + esc(profile.name) + '</span>' + icon('down'), 'profile')}</div>
   </div>`
 }
 const meta = (cfg) =>
-  `${icon('users')} ${cfg.min === cfg.max ? cfg.min : cfg.min + '–' + cfg.max} joueurs`
+  `${icon('users')} ${required(cfg) ? format(cfg) + ' · ' + required(cfg) : cfg.min === cfg.max ? cfg.min : cfg.min + '–' + cfg.max} joueurs`
 const games = () => (saved ? library : Object.entries(presets).map(([key, cfg]) => ({ key, cfg })))
 function home() {
+  closeTable()
   header()
   $('main').innerHTML = `<div class="wrap">
     ${
@@ -156,14 +202,28 @@ function home() {
       ${saved && !library.length ? '<p class="empty">Tes variantes enregistrées sur ce navigateur apparaîtront ici. Crée un jeu à partir d’un modèle pour commencer.</p>' : ''}
     </section></div>`
 }
+function openSalon() {
+  show(
+    'Créer un salon',
+    `<form data-salon><p>Invite tes amis avec le lien du salon. Vous pourrez choisir le jeu ensemble.</p>${nameInput()}${submit(icon('plus') + 'Créer le salon')}</form>`,
+    ({ name }) => {
+      updateProfile(name)
+      send({ op: 'create', ...profile })
+    },
+  )
+}
 function choose(edit) {
   const options = Object.keys(presets)
     .map((key) => ({ key, cfg: presets[key] }))
     .concat(edit ? [] : library)
+    .filter(
+      ({ cfg }) =>
+        edit || (limit(cfg) >= room.players.length && (canBot(cfg) || !room.players.some((p) => p.bot))),
+    )
   if (edit) options.splice(4, 0, { key: 'libre', cfg: blank })
   show(
-    edit ? 'Choisir un modèle' : 'Créer un salon',
-    `<p>${edit ? 'Adapte les cartes et les règles, puis enregistre ta variante.' : 'Quel jeu veux-tu proposer à tes amis ?'}</p><div class="stack">` +
+    edit ? 'Choisir un modèle' : 'Choisir un jeu',
+    `<p>${edit ? 'Adapte les cartes et les règles, puis enregistre ta variante.' : 'Jeux compatibles avec les participants du salon. Tu pourras ensuite modifier les règles.'}</p><div class="stack">` +
       options
         .map(({ key, cfg }, i) =>
           btn(
@@ -180,7 +240,7 @@ function choose(edit) {
       (el.onclick = () => {
         const { key, cfg } = options[i]
         if (edit) editor(key, { ...cfg, title: cfg === blank ? 'Nouveau jeu' : 'Mon ' + cfg.title })
-        else create(key, cfg)
+        else send({ op: 'config', key, cfg })
       }),
   )
 }
@@ -254,6 +314,7 @@ function editor(key, cfg, target = 'save', index = -1) {
 }
 
 function beginPractice(key = 'prisme', cfg = presets.prisme, fixture = true) {
+  ordering = localStorage.getItem('handOrder') || ''
   clearTimeout(robotTimer)
   if (fixture) returnEditor = null
   try {
@@ -267,6 +328,10 @@ function beginPractice(key = 'prisme', cfg = presets.prisme, fixture = true) {
   if (fixture) history.replaceState(null, '', '/?proto=' + style)
   renderPractice()
 }
+function orderFor(view) {
+  if (Array.isArray(ordering)) ordering = ordered(view.hand, ordering).map((c) => c.id)
+  return ordering
+}
 function renderPractice() {
   const previous = rememberTable()
   clearTimeout(robotTimer)
@@ -276,6 +341,7 @@ function renderPractice() {
     '<div class="wrap row">' +
     btn('stop', logo + 'CardMania', 'brand', 'aria-label="CardMania"') +
     '<div class="end">' +
+    screenButton() +
     settingsButton() +
     btn('book', icon('help') + 'Règles', 'soft', 'aria-label="Règles"') +
     btn('work', icon('edit') + 'Atelier', 'soft') +
@@ -284,21 +350,24 @@ function renderPractice() {
   $('main').innerHTML = `<div class="wrap room demo">
     <div class="row heading"><div><small>PARTIE LOCALE</small><h2>${esc(cfg.title)}</h2></div>
     ${btn('restart', practice.fixture ? 'Réinitialiser' : 'Redistribuer', 'outline')}</div>
-    <section class="surface scene ${style}">
+    <section class="surface scene ${themeClass()}">
     ${immersive(style) ? '' : '<div class="seats">' + players.map((p, i) => seat(p, i, me, turn, cfg)).join('') + '</div>'}
-    <div id="play">${table(view, selected, style)}</div></section>
+    <div id="play">${table(view, selected, style, orderFor(view))}</div></section>
     <div class="row demolog"><span>${esc(view.log.at(-1))}</span></div></div>`
   animateMoves(previous)
   if (phase === 'playing' && turn !== 0 && cfg.turns) {
-    robotTimer = setTimeout(() => {
-      if (!practice) return
-      try {
-        practice.robot()
-        renderPractice()
-      } catch (e) {
-        toast(e.message)
-      }
-    }, 740)
+    robotTimer = setTimeout(
+      () => {
+        if (!practice) return
+        try {
+          practice.robot()
+          renderPractice()
+        } catch (e) {
+          toast(e.message)
+        }
+      },
+      view.trace?.length ? 1350 : 870,
+    )
   }
 }
 function practiceMove(move) {
@@ -310,14 +379,27 @@ function practiceMove(move) {
     toast(e.message)
   }
 }
+function syncConnection() {
+  const button = modal.querySelector('form:has(input[name=name]) button[type=submit]')
+  if (!button || room || !modal.querySelector('input[name=code], .banner, [data-salon]')) return
+  button.disabled = ws?.readyState !== WebSocket.OPEN
+  if (!button.disabled) return modal.querySelector('.connection')?.remove()
+  if (!modal.querySelector('.connection'))
+    button.insertAdjacentHTML(
+      'beforebegin',
+      '<small role="status" class="connection">Connexion au serveur…</small>',
+    )
+}
 function connect() {
   clearTimeout(reconnect)
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws')
   ws.onopen = () => {
+    syncConnection()
     const session = JSON.parse(sessionStorage.getItem('seat') || 'null')
     if (session) send({ op: 'resume', ...session })
   }
   ws.onclose = () => {
+    syncConnection()
     pending = false
     if (room) toast('Connexion perdue. Reconnexion…')
     reconnect = setTimeout(connect, 1200)
@@ -325,6 +407,7 @@ function connect() {
   ws.onmessage = (e) => {
     const data = JSON.parse(e.data)
     if (data.error) {
+      if (room?.phase === 'lobby') renderRoom()
       pending = false
       return toast(data.error)
     }
@@ -355,10 +438,12 @@ function connect() {
       if (next.phase === 'playing' && next.turn === next.me && room?.turn !== next.turn) clickSound(true)
       if (!room) history.replaceState(null, '', '/?salon=' + next.code)
       const same = room?.revision === next.revision
+      if (next.phase === 'playing' && room?.phase !== 'playing')
+        ordering = localStorage.getItem('handOrder') || ''
       room = next
       if (!same)
         selected =
-          !next.cfg.turns && next.cfg.phases?.length && next.phase === 'playing'
+          next.phase === 'playing' && !next.cfg.turns && next.cfg.phases?.length
             ? selected.filter((id) => next.hand.some((c) => c.id === id))
             : []
       header()
@@ -375,35 +460,157 @@ function send(msg) {
 const act = (action, extra = {}) =>
   practice ? practiceMove({ action, ...extra }) : send({ op: 'act', action, ...extra })
 const isHost = () => room.players[room.me].host
+function roster(r, seats) {
+  const { cfg, players, me } = r,
+    host = players[me].host
+  const plain = '<div class="seats">' + seats.join('') + '</div>'
+  if (!cfg) return plain
+  const free = spaces(r)
+  const options = Object.entries(available(cfg))
+    .map(
+      ([mode, text]) =>
+        '<option value="' +
+        mode +
+        '" ' +
+        (format(cfg) === mode ? 'selected' : '') +
+        ' ' +
+        (limit({ ...cfg, teamFormat: mode }) < players.length ? 'disabled' : '') +
+        '>' +
+        text +
+        '</option>',
+    )
+    .join('')
+  const bar =
+    '<div class="team-bar">' +
+    (host
+      ? '<label>Équipes <select id="team-mode">' + options + '</select></label>'
+      : '<strong>' +
+        format(cfg).replaceAll('v', ' v ').replace('solo', 'Chacun pour soi') +
+        '</strong>') +
+    (free.length
+      ? host
+        ? '<label><input id="team-share" type="checkbox" ' +
+          (cfg.shareHands ? 'checked' : '') +
+          '> Voir les cartes des coéquipiers</label>' +
+          btn('mix', icon('users') + ' Mélanger', 'soft')
+        : '<small>' +
+          (cfg.shareHands ? 'Mains visibles entre coéquipiers' : 'Mains privées') +
+          '</small>'
+      : '') +
+    '</div>'
+  if (!free.length) return bar + plain
+  function controls(p, i) {
+    if (!host && i !== me) return ''
+    const moves = free
+      .map((count, t) =>
+        t !== p.team && count ? '<option value="' + t + '">Rejoindre · ' + label(t) + '</option>' : '',
+      )
+      .join('')
+    const swaps = host
+      ? players
+          .map((other, j) =>
+            other.team === p.team
+              ? ''
+              : '<option value="' +
+                other.team +
+                ':' +
+                j +
+                '">Échanger avec ' +
+                esc(other.name) +
+                ' · ' +
+                'ABCD'[other.team] +
+                '</option>',
+          )
+          .join('')
+      : ''
+    if (!moves && !swaps) return ''
+    return (
+      '<select aria-label="Déplacer ' +
+      esc(p.name) +
+      '" data-member="' +
+      i +
+      '"><option value="">Changer d’équipe</option>' +
+      moves +
+      swaps +
+      '</select>'
+    )
+  }
+  return (
+    bar +
+    '<div class="groups">' +
+    free
+      .map(
+        (empty, t) =>
+          '<section data-group="' +
+          t +
+          '"><h4>' +
+          label(t) +
+          '<small>' +
+          (sizes(cfg)[t] - empty) +
+          ' / ' +
+          sizes(cfg)[t] +
+          '</small></h4>' +
+          players
+            .map((p, i) =>
+              p.team === t ? '<div class="member">' + seats[i] + controls(p, i) + '</div>' : '',
+            )
+            .join('') +
+          '<div class="vacancy">Place libre</div>'.repeat(empty) +
+          '</section>',
+      )
+      .join('') +
+    '</div>'
+  )
+}
+document.addEventListener('change', ({ target: el }) => {
+  if (room?.phase !== 'lobby') return
+  if (el.id === 'team-mode' || el.id === 'team-share') {
+    const cfg = { ...room.cfg }
+    if (el.id === 'team-share') cfg.shareHands = el.checked
+    else {
+      cfg.teamFormat = el.value
+      if (el.value === 'solo') cfg.shareHands = false
+    }
+    send({ op: 'config', key: room.key, cfg })
+  } else if (el.hasAttribute('data-member') && el.value) {
+    const [team, swap] = el.value.split(':').map(Number)
+    send({ op: 'team', index: +el.dataset.member, team, swap })
+  }
+})
 function renderRoom() {
+  if (room.phase === 'lobby') closeTable()
   const previous = rememberTable()
   const { cfg, players, me, code, phase, key, log, chat, turn } = room
   const host = isHost(),
     waiting = phase === 'lobby'
   const focus = document.activeElement?.id === 'msg'
-  const seats = players
-    .map((p, i) =>
-      !waiting
-        ? seat(p, i, me, turn, cfg)
-        : `<div class="seat ${!waiting && cfg.turns && turn === i ? 'current' : ''}">
+  const seats = players.map((p, i) =>
+    !waiting
+      ? seat(p, i, me, turn, cfg)
+      : `<div class="seat">
     ${avatar(p.avatar)}<div><strong>${esc(p.name)}${i === me ? ' (toi)' : ''}</strong>
     <small>${!p.online ? 'Hors ligne' : p.host ? 'Hôte' : p.bot ? 'Robot' : 'Invité'}</small></div>
     ${waiting && p.bot && host ? tool('remove-' + i, 'close', 'Retirer le robot') : ''}</div>`,
-    )
-    .join('')
+  )
+
   $('main').innerHTML = `<div class="wrap room">
-    <div class="row heading"><h2>${esc(cfg.title)}</h2><div class="actions">${btn('copy', 'Salon <b>' + code + '</b>' + icon('copy'), 'soft')}
-      ${btn('rules', icon('settings') + 'Règles', 'outline')}</div></div>
-    <div class="board"><section class="surface ${waiting ? '' : 'scene ' + style}">
+    <div class="row heading"><h2>${cfg ? esc(cfg.title) : 'Salon privé'}</h2><div class="actions">${btn('copy', 'Salon <b>' + code + '</b>' + icon('copy'), 'soft')}
+      ${cfg ? btn('rules', icon('settings') + 'Règles', 'outline') : ''}</div></div>
+    <div class="board"><section class="surface ${waiting ? '' : 'scene ' + themeClass()}">
     ${
       waiting
-        ? `<div class="banner ${key}">${tile(key)}</div>
-      <div class="row"><h3>Joueurs · ${players.length}/${cfg.max}</h3>
-      ${host && canBot(cfg) && players.length < cfg.max ? btn('bot', icon('plus') + 'Robot', 'soft') : ''}</div>
-      <div class="seats">${seats}</div>
-      <p>${players.length < cfg.min ? 'Il faut au moins ' + cfg.min + ' joueurs pour commencer.' : host ? 'Tout le monde est là ?' : 'En attente du lancement par l’hôte.'}</p>
-      <div class="actions">${host ? btn('start', icon('play') + 'Lancer la partie', 'primary', players.length < cfg.min || players.some((p) => !p.online) ? 'disabled' : '') : ''}${btn('copy', icon('copy') + 'Inviter par lien', 'outline')}</div>`
-        : `${immersive(style) ? '' : '<div class="seats">' + seats + '</div>'}<div id="play"></div>`
+        ? `<div class="salon-choice">
+          <div class="banner ${key || 'libre'}">${tile(key || 'libre')}</div>
+          <div><h3>${cfg ? esc(cfg.title) : 'À quoi on joue ?'}</h3>
+          <p>${cfg ? meta(cfg) : host ? 'Invite tes amis ou choisis un jeu pour commencer.' : 'L’hôte va choisir un jeu.'}</p>
+          ${host ? btn('choose', icon('cards') + (cfg ? 'Changer de jeu' : 'Choisir un jeu'), cfg ? 'soft' : 'primary') : ''}</div>
+        </div>
+      <div class="row"><h3>Joueurs · ${players.length}/${limit(cfg)}</h3>
+      ${host && cfg && canBot(cfg) && players.length < limit(cfg) ? btn('bot', icon('plus') + 'Robot', 'soft') : ''}</div>
+      ${roster(room, seats)}
+      <p>${!cfg ? '' : players.length < minimum(cfg) ? 'Il faut au moins ' + minimum(cfg) + ' joueurs pour commencer.' : host ? 'Tout le monde est là ?' : 'En attente du lancement par l’hôte.'}</p>
+      <div class="actions">${host && cfg ? btn('start', icon('play') + 'Lancer la partie', 'primary', players.length < minimum(cfg) || players.some((p) => !p.online) ? 'disabled' : '') : ''}${btn('copy', icon('copy') + 'Inviter par lien', 'outline')}</div>`
+        : `${immersive(style) ? '' : '<div class="seats">' + seats.join('') + '</div>'}<div id="play"></div>`
     }
     </section>
     <aside><h3>Activité</h3><div class="feed" aria-live="polite">${
@@ -435,7 +642,8 @@ function renderRoom() {
   if (focus) $('#msg').focus({ preventScroll: true })
 }
 function displayPlay() {
-  $('#play').innerHTML = table(practice ? practice.view() : room, selected, style)
+  const view = practice ? practice.view() : room
+  $('#play').innerHTML = table(view, selected, style, orderFor(view))
 }
 function confirmAction(title, text, label, fn) {
   show(title, `<form><p>${text}</p>${submit(label)}</form>`, () => {
@@ -448,8 +656,10 @@ const motion = matchMedia('(prefers-reduced-motion: reduce)')
 // Capture public cards only, immediately before replacing the table DOM.
 // A WebSocket refresh without a card change must not replay the animation.
 function rememberTable() {
-  if (motion.matches || !immersive(style) || !$('#play .cloth')) return null
+  if (motion.matches || !$('#play .felt')) return null
   const previous = new Map()
+  capturePositions(previous)
+  previous.trace = document.querySelector('#play .trace')?.textContent
   for (const card of document.querySelectorAll('#play [data-piece]')) {
     previous.set(card.dataset.piece, {
       inHand: !!card.closest('.hand'),
@@ -458,43 +668,59 @@ function rememberTable() {
   }
   return previous
 }
-function animateMoves(before) {
-  if (!before || motion.matches) return
-  const flight = []
-  for (const card of document.querySelectorAll('#play [data-piece]')) {
-    const old = before.get(card.dataset.piece)
-    const inHand = !!card.closest('.hand')
-    if (old?.inHand === inHand) continue
-    const other = $(`[data-seat="${card.dataset.from}"] .portrait`)
-    const source = old?.rect || (inHand ? $('.plane .stock') : other)?.getBoundingClientRect()
-    if (!source) continue
-    const to = card.getBoundingClientRect()
-    const x = source.x - to.x + (source.width - to.width) / 2
-    const y = source.y - to.y + (source.height - to.height) / 2
-    flight.push({ card, x, y })
-  }
-  for (const { card, x, y } of flight.slice(0, 8)) {
-    card.animate(
-      [
+function animateMoves(before, reorder = false) {
+  if (motion.matches) return
+  if (!before) {
+    const cards = [...document.querySelectorAll('#play .hand-card')].slice(0, 32)
+    for (const [i, c] of cards.entries())
+      c.animate(
+        [
+          {
+            opacity: 0,
+            translate: (cards.length / 2 - i) * 20 + 'px -180px',
+            rotate: '-42deg',
+            transform: 'perspective(550px) rotateY(145deg)',
+            scale: 0.45,
+          },
+          { opacity: 1, translate: '0 0', rotate: '0deg', scale: 1 },
+        ],
         {
-          translate: x + 'px ' + y + 'px',
-          rotate: (x < 0 ? -20 : 20) + 'deg',
-          scale: '.65',
-          opacity: 0.25,
+          duration: 480,
+          delay: i * (cards.length > 12 ? 22 : 54),
+          fill: 'backwards',
+          easing: 'ease-out',
         },
-        {
-          translate: x * 0.36 + 'px ' + (y * 0.36 - 25) + 'px',
-          rotate: '5deg',
-          scale: '1.06',
-          opacity: 1,
-          offset: 0.55,
-        },
-        { translate: '0px 0px', rotate: '0deg', scale: '1', opacity: 1 },
-      ],
-      { duration: 280, easing: 'ease-out' },
-    )
+      )
+    return
   }
+  const latest = document.querySelector('#play .pile .card:last-child')
+  if (
+    !reorder &&
+    (before.trace !== document.querySelector('#play .trace')?.textContent ||
+      (latest && !before.has(latest.dataset.piece)) ||
+      before.get(latest?.dataset.piece)?.inHand)
+  )
+    announceEffect(practice ? practice.view() : room)
+  animateCards(before, reorder, practice ? practice.view() : room)
 }
+gestures({
+  state: () => (practice ? practice.view() : room),
+  selection: () => selected,
+  select: (ids) => {
+    selected = ids
+    displayPlay()
+  },
+  play: act,
+  toast,
+  sort: (order, id, rect) => {
+    const before = rememberTable()
+    if (rect && before?.has(String(id))) before.get(String(id)).rect = rect
+    ordering = order
+    displayPlay()
+    animateMoves(before, true)
+    if (!rect) document.querySelector('[data-action="card-' + id + '"]')?.focus({ preventScroll: true })
+  },
+})
 document.addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'mouse' || modal.open || motion.matches) return
   const felt = e.target.closest('.orbit .felt')
@@ -520,6 +746,10 @@ document.addEventListener('click', async (e) => {
     i = Number(n)
   const state = practice ? practice.view() : room
   switch (op) {
+    case 'fullscreen':
+      return expandTable()
+    case 'collapse':
+      return closeTable()
     case 'move':
       return act('move', { command: n, slot: Number(a.split('-')[2]), ids: selected })
     case 'compare':
@@ -569,11 +799,13 @@ document.addEventListener('click', async (e) => {
     case 'help':
       return show(
         'Comment jouer ?',
-        `<p>Choisis un jeu ou crée ta variante. Dans le salon, copie le lien pour tes amis. Ils peuvent aussi saisir le code à six caractères.</p><p>Utilise le filtre « Avec robots » pour jouer seul. Les commandes changent selon le jeu. Au Kems et au Speed, sélectionne une carte de ta main puis touche une carte au centre. Les règles sont consultables à tout moment.</p><p>Les variantes sont enregistrées dans ce navigateur. Les salons sont temporaires. Après une coupure, tu as une minute pour revenir.</p>`,
+        `<p>Crée un salon et copie le lien pour tes amis. L’hôte peut choisir ou changer le jeu tant que la partie n’a pas commencé. Ils peuvent aussi saisir le code à six caractères.</p><p>Utilise le filtre « Avec robots » pour jouer seul. Les commandes changent selon le jeu. Glisse une carte pour ranger ta main ou dépose-la sur la table pour jouer. Si elle est sélectionnée, les autres cartes sélectionnées la suivent. Au Kems et au Speed, vise une carte au centre. Tu peux aussi cliquer puis utiliser les boutons.</p><p>Dans le salon, choisis les équipes avant de lancer la manche. Chacun peut rejoindre un groupe avec une place libre. L’hôte peut échanger deux joueurs et autoriser la consultation des mains entre coéquipiers. Les règles sont consultables à tout moment.</p><p>Pour créer une carte action, ouvre « Créer un jeu », sélectionne un modèle puis « Cartes » et « Carte action ». Nomme la carte, choisis son effet et son pictogramme. Dans « Cartes », tu peux régler la palette. Tu peux modifier la règle générée dans « Règles ».</p><p>Les variantes sont enregistrées dans ce navigateur. Les salons sont temporaires. Après une coupure, tu as une minute pour revenir.</p>`,
       )
     case 'new':
       return choose(true)
     case 'create':
+      return openSalon()
+    case 'choose':
       return choose(false)
     case 'join':
       return join()
@@ -630,14 +862,25 @@ document.addEventListener('click', async (e) => {
       )
     case 'start':
       if (practice) {
+        ordering = localStorage.getItem('handOrder') || ''
         practice.restart()
         selected = []
         return renderPractice()
       }
       return send({ op })
+    case 'mix':
     case 'bot':
     case 'remove':
       return send({ op, index: i })
+    case 'sort': {
+      const before = rememberTable()
+      ordering = ordering === n ? '' : n
+      localStorage.setItem('handOrder', ordering)
+      displayPlay()
+      animateMoves(before, true)
+      document.querySelector('[data-action="' + a + '"]')?.focus({ preventScroll: true })
+      return
+    }
     case 'card':
       selected = toggleCard(state, selected, i)
       displayPlay()

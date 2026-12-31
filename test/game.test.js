@@ -71,15 +71,14 @@ test('Famille ou valeur, inversion logique et première pose', () => {
 test('Choix du joker et validation de la nouvelle couleur', () => {
   const r = game('prisme', 3),
     p = r.players[0]
-  p.hand[0].type = 'wild'
-  p.hand[0].value = 'Libre'
+  p.hand[0] = { ...deck(r.cfg).find((c) => c.actionId === 'free'), id: p.hand[0].id }
   play(r, p, p.hand[0])
   assert.equal(r.stage, 'color')
   assert.throws(() => act(r, p, { action: 'color', value: 'inconnue' }))
-  act(r, p, { action: 'color', value: '▲' })
+  act(r, p, { action: 'color', value: 'Bleu' })
   assert.equal(r.turn, 1)
-  assert.equal(r.color, '▲')
-  assert.ok(!blocked(r, r.players[1], [{ symbol: '▲', value: '1' }]))
+  assert.equal(r.color, 'Bleu')
+  assert.ok(!blocked(r, r.players[1], [{ symbol: 'Bleu', value: '1' }]))
 })
 test('Effets successifs, règles désactivées et ordre', () => {
   const r = game('libre', 4, {
@@ -109,6 +108,7 @@ test('Recyclage de la défausse', () => {
     suits: 'X',
     hand: 2,
     extras: [],
+    actionCards: [],
     rules: presets.prisme.rules.slice(0, 3),
   })
   const id = s.pile[0].id

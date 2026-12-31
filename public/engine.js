@@ -1,3 +1,4 @@
+import { required, sizes, spaces, distributeTeams, winners, leaders } from './teams.js'
 function randomInt(limit) {
   const sample = new Uint32Array(1)
   const cutoff = 2 ** 32 - (2 ** 32 % limit)
@@ -7,6 +8,7 @@ function randomInt(limit) {
   return sample[0] % limit
 }
 
+import { definitions } from './policy.js'
 import { normal } from './library.js'
 import { transaction, runSteps, initBoard, moveBoard, boardBot } from './formats.js'
 import { items, matches, blocked, parsePoints, reserveSize, strongest, single } from './rules.js'
@@ -38,9 +40,34 @@ export function deck(cfg) {
     for (let i = 0; i < copies; i++)
       items(ranks).forEach((value, rank) => {
         const points = map.get(symbol + value) ?? map.get(value) ?? map.get('*')
-        cards.push({ symbol, suit, value, rank, type, ...points })
+        const bound = definitions(cfg).find((a) => a.face === value)
+        cards.push({
+          symbol,
+          suit,
+          value,
+          rank,
+          type,
+          ...points,
+          ...(bound ? { actionId: bound.id } : {}),
+        })
       })
   })
+  const suits = items(cfg.suits)
+  for (const [index, a] of definitions(cfg).entries()) {
+    if (a.face) continue
+    for (const [i, symbol] of (a.neutral ? [''] : suits).entries()) {
+      for (let j = 0; j < a.copies; j++)
+        cards.push({
+          symbol,
+          suit: a.neutral ? sets.length : i,
+          value: a.name,
+          actionId: a.id,
+          type: a.neutral ? 'wild' : 'action',
+          rank: items(cfg.ranks).length + index,
+          ...map.get('*'),
+        })
+    }
+  }
   return shuffle(cards).map((card, id) => ({ ...card, id }))
 }
 function sort(p) {
@@ -67,6 +94,13 @@ function distribute(r) {
   const { cfg, players } = r,
     n = players.length
   check(n >= cfg.min && n <= cfg.max, 'Nombre de joueurs incorrect.')
+  if (required(cfg)) {
+    if (players.every((p) => p.team == null)) distributeTeams(r)
+    check(
+      n === required(cfg) && spaces(r).every((v) => v === 0),
+      'Complète chaque équipe avant de jouer.',
+    )
+  } else distributeTeams(r)
   const cards = deck(cfg),
     reserve = reserveSize(cfg, n)
   const count = cfg.hand ? cfg.hand * n : cards.length - reserve - Number(cfg.flip)
@@ -190,7 +224,9 @@ function score(r) {
   const { players, cfg } = r
   for (const p of players) p.points += p.bonus + p.won.reduce((s, c) => s + (c.points ?? 0), 0)
   if (r.taker !== null) {
-    const team = players.filter((_, i) => i === r.taker || i === r.partner)
+    const team = players.filter((_, i) =>
+      required(r.cfg) ? players[i].team === players[r.taker].team : i === r.taker || i === r.partner,
+    )
     const keys = team.flatMap((p) => p.won).filter((c) => c.key).length
     const goals = items(cfg.goals).map(Number)
     const goal = goals[Math.min(keys, goals.length - 1)] ?? 0
@@ -211,9 +247,7 @@ function score(r) {
       stake
     r.winner = total >= goal ? team.map((p) => p.name).join(' et ') : 'Défense'
   } else {
-    const best = Math.max(...players.map((p) => p.points))
-    r.winner = players
-      .filter((p) => p.points === best)
+    r.winner = leaders(r, (p) => p.points)
       .map((p) => p.name)
       .join(' et ')
   }
@@ -223,14 +257,13 @@ function run(r, on, p, cards, direct, phase = r.board?.step) {
   const i = r.players.indexOf(p),
     flow = { again: false, skip: 0 }
   const rules = direct ? [{ on, when: [], then: [direct] }] : r.cfg.rules
-  for (const rule of rules) {
-    if (
-      rule.off ||
-      rule.on !== on ||
-      (rule.phase && rule.phase !== phase) ||
-      !matches(rule, r, p, cards)
-    )
-      continue
+  const eligible = (rule) =>
+    !rule.off && rule.on === on && (!rule.phase || rule.phase === phase) && matches(rule, r, p, cards)
+  // Universal conditions observe the same event, before any effects mutate the table.
+  const globals = rules.filter((rule) => rule.scope === 'global' && eligible(rule))
+  const ordered = rules.filter((rule) => rule.scope !== 'global')
+  for (const rule of [...globals, ...ordered]) {
+    if (rule.scope !== 'global' && !eligible(rule)) continue
     if (!direct) r.trace.push(rule.name)
     for (const { op, value } of rule.then) {
       switch (op) {
@@ -280,7 +313,9 @@ function run(r, on, p, cards, direct, phase = r.board?.step) {
           r.pot = 0
           break
         case 'win':
-          r.winner = p.name
+          r.winner = winners(r, [p])
+            .map((q) => q.name)
+            .join(' et ')
           r.phase = 'finished'
           break
         case 'rank': {
@@ -292,7 +327,9 @@ function run(r, on, p, cards, direct, phase = r.board?.step) {
           if (left.length <= 1) {
             if (left.length) left[0].place = r.players.length
             r.phase = 'finished'
-            r.winner = r.players[r.order[0]].name
+            r.winner = winners(r, [r.players[r.order[0]]])
+              .map((q) => q.name)
+              .join(' et ')
           } else if (r.lead === i) {
             // A departing leader can still be beaten until everyone has passed.
             r.lead = null
@@ -300,19 +337,22 @@ function run(r, on, p, cards, direct, phase = r.board?.step) {
           break
         }
         case 'teams': {
-          const totals = [0, 0]
+          const totals = sizes(r.cfg).map(() => 0)
           for (const [j, q] of r.players.entries()) {
             q.points += q.won.reduce((n, c) => n + (c.points || 0), 0) + (j === r.turn ? value : 0)
-            totals[j % 2] += q.points
+            totals[q.team] += q.points
           }
-          const win = totals[0] === totals[1] ? null : totals[0] > totals[1] ? 0 : 1
+          const high = Math.max(...totals)
+          const taking = r.players[r.taker]?.team
+          const won = totals.map(
+            (v, i) => v === high && (i !== taking || totals.filter((t) => t === high).length === 1),
+          )
           r.result =
             'Équipes · ' +
             totals.join(' – ') +
-            (r.taker === null ? '' : win === r.taker % 2 ? ' · contrat réussi' : ' · contrat chuté')
-          const side = win === null && r.taker !== null ? 1 - (r.taker % 2) : win
+            (taking == null ? '' : won[taking] ? ' · contrat réussi' : ' · contrat chuté')
           r.winner = r.players
-            .filter((_, j) => side === null || j % 2 === side)
+            .filter((q) => won[q.team])
             .map((q) => q.name)
             .join(' et ')
           r.phase = 'finished'
@@ -330,6 +370,7 @@ function run(r, on, p, cards, direct, phase = r.board?.step) {
       }
       if (r.phase === 'finished') return flow
     }
+    if (rule.scope === 'first') break
   }
   return flow
 }
@@ -402,6 +443,7 @@ function preparation(r, p, m) {
       return
     }
     if (
+      !required(r.cfg) &&
       r.cfg.partnerAt &&
       r.players.length >= r.cfg.partnerAt &&
       callOptions(r.cfg, r.players[r.taker].hand).length
@@ -437,7 +479,7 @@ function preparation(r, p, m) {
     check(action === 'color' && items(r.cfg.suits).includes(value))
     r.color = value
     r.stage = 'play'
-    r.log.push('Famille choisie · ' + value)
+    r.log.push((r.cfg.colors ? 'Couleur' : 'Famille') + ' choisie · ' + value)
     finishTurn(r, i, r.flow)
     r.flow = null
   } else check(false)
@@ -495,7 +537,12 @@ function perform(r, p, m) {
     if (cfg.replace) clearTable(r)
     r.pile.push(...cards.map((c) => ({ ...c, owner: i })))
     if (cfg.pass === 'round') r.lead = i
-    r.log.push(p.name + ' joue ' + cards.map((c) => c.value + c.symbol).join(' ') + '.')
+    r.log.push(
+      p.name +
+        ' joue ' +
+        cards.map((c) => c.value + (cfg.colors && c.symbol ? ' ' : '') + c.symbol).join(' ') +
+        '.',
+    )
   } else if (action === 'pass') {
     check(cfg.turns && (cfg.pass === 'turn' || (cfg.pass === 'round' && r.pile.length)))
     if (cfg.pass === 'round') r.skips.push(i)

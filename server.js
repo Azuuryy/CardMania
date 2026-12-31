@@ -1,3 +1,12 @@
+import {
+  changeTeam,
+  joinTeam,
+  format,
+  limit,
+  distributeTeams,
+  sharedHand,
+  required,
+} from './public/teams.js'
 import { canBot } from './public/rules.js'
 import { callOptions } from './game.js'
 import { createServer } from 'node:http'
@@ -7,6 +16,17 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { check, clean, settings, deal, act, botMove } from './game.js'
 
 const files = {
+  '/teams.js': ['public/teams.js', 'text/javascript'],
+  '/gestures.js': ['public/gestures.js', 'text/javascript'],
+  '/play.css': ['public/play.css', 'text/css'],
+  '/policy.js': ['public/policy.js', 'text/javascript'],
+  '/arrange.js': ['public/arrange.js', 'text/javascript'],
+  '/effects.css': ['public/effects.css', 'text/css'],
+  '/icons.svg': ['node_modules/lucide-static/sprite.svg', 'image/svg+xml'],
+  '/icons-license': ['node_modules/lucide-static/LICENSE', 'text/plain'],
+  '/desk.js': ['public/desk.js', 'text/javascript'],
+  '/desk.css': ['public/desk.css', 'text/css'],
+  '/grain.svg': ['public/grain.svg', 'image/svg+xml'],
   '/library.js': ['public/library.js', 'text/javascript'],
   '/workshop.js': ['public/workshop.js', 'text/javascript'],
   '/formats.js': ['public/formats.js', 'text/javascript'],
@@ -38,7 +58,7 @@ const http = createServer(async (req, res) => {
     const data = await readFile(new URL(file, import.meta.url))
     res.writeHead(200, {
       'Content-Type': mime,
-      'Cache-Control': 'no-store',
+      'Cache-Control': path === '/icons.svg' ? 'public, max-age=86400' : 'no-store',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy':
         "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
@@ -84,6 +104,8 @@ function snapshot(r, me) {
     hand: r.board?.blind ? [] : me.hand,
     players: r.players.map((p) => ({
       name: p.name,
+      team: p.team,
+      shared: sharedHand(r, me, p),
       avatar: p.avatar,
       host: r.host === p,
       bot: p.bot,
@@ -105,16 +127,19 @@ function update(r) {
   r.log = r.log.slice(-30)
   for (const p of r.players) if (p.ws) send(p.ws, { room: snapshot(r, p) })
   if (r.phase === 'playing' && r.players[r.turn]?.bot) {
-    r.timer = setTimeout(() => {
-      try {
-        botMove(r)
-        r.revision++
-      } catch {
-        r.phase = 'finished'
-        r.log.push('Manche interrompue.')
-      }
-      update(r)
-    }, 850)
+    r.timer = setTimeout(
+      () => {
+        try {
+          botMove(r)
+          r.revision++
+        } catch {
+          r.phase = 'finished'
+          r.log.push('Manche interrompue.')
+        }
+        update(r)
+      },
+      r.trace?.length ? 1450 : 950,
+    )
   }
 }
 function leave(r, p) {
@@ -188,8 +213,8 @@ wss.on('connection', (ws, req) => {
             r = {
               code: newCode(),
               players: [],
-              key: m.key,
-              cfg: settings(m.key, m.cfg),
+              key: m.key ?? null,
+              cfg: m.key == null ? null : settings(m.key, m.cfg),
               chat: [],
               revision: 0,
             }
@@ -199,7 +224,7 @@ wss.on('connection', (ws, req) => {
             r = rooms.get(m.code)
             check(r, 'Salon introuvable. Vérifie le code.')
             check(r.phase === 'lobby', 'Partie déjà lancée.')
-            check(r.players.length < r.cfg.max, 'Salon complet.')
+            check(r.players.length < limit(r.cfg), 'Salon complet.')
           }
           p = {
             name,
@@ -208,6 +233,7 @@ wss.on('connection', (ws, req) => {
             token: randomUUID(),
             hand: [],
           }
+          joinTeam(r, p)
           r.players.push(p)
           r.host ??= p
           r.revision++
@@ -223,10 +249,12 @@ wss.on('connection', (ws, req) => {
       } else {
         check(m.revision === r.revision, 'La table a changé. Réessaie.')
         if (op === 'act') act(r, p, m)
+        else if (op === 'team') changeTeam(r, p, m)
         else {
           check(p === r.host, 'Action réservée à l’hôte.')
           if (op === 'lobby') lobby(r)
           else if (op === 'start') {
+            check(r.cfg, 'Choisis un jeu avant de lancer la partie.')
             check(r.phase !== 'playing' && r.players.every((q) => q.ws || q.bot))
             deal(r)
           } else {
@@ -234,15 +262,26 @@ wss.on('connection', (ws, req) => {
             if (op === 'config') {
               const cfg = settings(m.key, m.cfg)
               check(
-                r.players.length <= cfg.max && !(!canBot(cfg) && r.players.some((q) => q.bot)),
+                r.players.length <= limit(cfg) && !(!canBot(cfg) && r.players.some((q) => q.bot)),
                 'Retire des joueurs ou les robots avant de changer de jeu.',
               )
+              if (format(r.cfg) !== format(cfg)) distributeTeams({ cfg, players: r.players })
               Object.assign(r, { key: m.key, cfg })
+            } else if (op === 'mix') {
+              check(required(r.cfg))
+              const order = [...r.players]
+              for (let i = order.length - 1; i > 0; i--) {
+                const j = randomInt(i + 1)
+                ;[order[i], order[j]] = [order[j], order[i]]
+              }
+              distributeTeams(r, order)
             } else if (op === 'bot') {
-              check(canBot(r.cfg) && r.players.length < r.cfg.max)
+              check(r.cfg && canBot(r.cfg) && r.players.length < limit(r.cfg))
               const names = ['Pico', 'Mochi', 'Nova', 'Kiwi', 'Cosmo', 'Milo', 'Zig']
               const name = names.find((n) => !r.players.some((q) => q.bot && q.name === n))
-              r.players.push({ name, avatar: r.players.length % 6, bot: true, hand: [] })
+              const bot = { name, avatar: r.players.length % 6, bot: true, hand: [] }
+              joinTeam(r, bot)
+              r.players.push(bot)
             } else if (op === 'remove') {
               const target = r.players[m.index]
               check(target?.bot)

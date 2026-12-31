@@ -7,15 +7,12 @@ const requireMove = (ok, msg = 'Action indisponible.') => {
 }
 const label = (c) => c.value + c.symbol
 const names = (players) => players.map((p) => p.name).join(' et ')
+import { winners, leaders as best, totals } from './teams.js'
 function end(r, players, result) {
-  r.winner = names(players)
+  r.winner = names(winners(r, players))
   r.result = result
   r.phase = 'finished'
   r.log.push(result)
-}
-function best(r, score) {
-  const high = Math.max(...r.players.map(score))
-  return r.players.filter((p) => score(p) === high)
 }
 function next(r, active = () => true) {
   for (let d = 1; d <= r.players.length; d++) {
@@ -148,7 +145,8 @@ function condition(t, r, p, hand, cards) {
     stock = r.stock?.length ?? r.stock
   const i = r.me ?? players.indexOf(p)
   const uniform = (q) => q.hand?.length && q.hand.every((c) => c.value === q.hand[0].value)
-  const team = (ally) => players.some((q, j) => i !== j && (i % 2 === j % 2) === ally && uniform(q))
+  const team = (ally) =>
+    players.some((q, j) => i !== j && (players[i].team === players[j].team) === ally && uniform(q))
   switch (t) {
     case 'always':
       return true
@@ -487,7 +485,7 @@ export function runSteps(r, p, steps, cards, slot, shuffle, effect) {
       case 'enemies':
         end(
           r,
-          players.filter((_, j) => (j % 2 === i % 2) === (s.op === 'allies')),
+          players.filter((_, j) => (players[j].team === players[i].team) === (s.op === 'allies')),
           'Annonce de ' + p.name,
         )
         break
@@ -639,7 +637,7 @@ export function runSteps(r, p, steps, cards, slot, shuffle, effect) {
         end(
           r,
           best(r, (q) => q.points),
-          'Meilleur score · ' + Math.max(...players.map((q) => q.points)),
+          'Meilleur score · ' + Math.max(...totals(r, (q) => q.points).values()),
         )
         break
       case 'longest':
@@ -739,7 +737,7 @@ const stateKeys = [
   'contest',
   'flow',
 ]
-const fields = ['hand', 'won', 'bonus', 'points', 'tokens', 'tricks', 'place']
+const fields = ['team', 'hand', 'won', 'bonus', 'points', 'tokens', 'tricks', 'place']
 const select = (source, keys) => Object.fromEntries(keys.map((k) => [k, source[k]]))
 export function transaction(room, execute) {
   const draft = structuredClone({

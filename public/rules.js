@@ -1,3 +1,5 @@
+import { definitions, addedSize, validateCards, checkUniversals } from './policy.js'
+import { emblems } from './desk.js'
 export const items = (text) => text.trim().split(/\s+/).filter(Boolean)
 import { registerEffects, validatePlan, library } from './library.js'
 export const events = {
@@ -11,6 +13,7 @@ export const events = {
   manual: 'Après une commande personnalisée',
 }
 export const tests = {
+  card: ['Carte action', 'card'],
   value: ['Valeur de la carte', 'rank'],
   suit: ['Famille de la carte', 'suit'],
   wild: ['Carte joker'],
@@ -66,6 +69,7 @@ for (const [op, meta] of Object.entries(library)) {
     actions[op] = [meta.label, meta.arg === 'number' ? 'amount' : meta.arg]
 }
 const requiresCard = new Set([
+  'card',
   'value',
   'suit',
   'wild',
@@ -100,6 +104,7 @@ export const allRanks = (cfg) => [
 export const allSuits = (cfg) => [...items(cfg.suits), ...cfg.extras.map((g) => g.symbol)]
 export const deckSize = (cfg) =>
   items(cfg.ranks).length * items(cfg.suits).length * cfg.copies +
+  addedSize(cfg, items(cfg.suits).length) +
   cfg.extras.reduce((n, g) => n + items(g.ranks).length * g.copies, 0)
 export const reserveSize = (cfg, n) =>
   cfg.reduceAt && n >= cfg.reduceAt ? Math.floor(cfg.reserve / 2) : cfg.reserve
@@ -125,6 +130,8 @@ export function matches(rule, state, p, cards = []) {
   const test = ({ test: t, value: v, not }) => {
     const check = () => {
       switch (t) {
+        case 'card':
+          return c?.actionId === v
         case 'value':
           return c?.value === v
         case 'suit':
@@ -144,7 +151,9 @@ export function matches(rule, state, p, cards = []) {
         case 'matchSuit':
           return !top || c?.symbol === (state.color || top.symbol)
         case 'matchRank':
-          return !top || c?.value === top.value
+          return (
+            !top || (c?.actionId || top.actionId ? c?.actionId === top.actionId : c?.value === top.value)
+          )
         case 'follow':
           return (
             !first ||
@@ -156,7 +165,7 @@ export function matches(rule, state, p, cards = []) {
         case 'teamOver': {
           if (!first) return true
           const master = strongest(pile)
-          const partner = master.owner % 2 === (state.me ?? players.indexOf(p)) % 2
+          const partner = players[master.owner]?.team != null && players[master.owner].team === p.team
           if (first.type !== 'trump' && (partner || p.hand.some((x) => x.symbol === first.symbol)))
             return true
           if (t === 'teamCut') return c.type === 'trump' || !p.hand.some((x) => x.type === 'trump')
@@ -245,6 +254,7 @@ export function parsePoints(text) {
   }
   return table
 }
+import { formats, format, required, needsTeams } from './teams.js'
 export function validate(cfg) {
   const check = (v, msg = 'Paramètres invalides.') => {
     if (!v) throw Error(msg)
@@ -252,10 +262,10 @@ export function validate(cfg) {
   const str = (s, max, optional = false) =>
     typeof s === 'string' && s.length <= max && (optional || s.trim().length > 0)
   const int = (n, l, h) => Number.isInteger(n) && n >= l && n <= h
-  const values = (s, n) =>
+  const values = (s, n, width = 5) =>
     str(s, 250) &&
     items(s).length <= n &&
-    items(s).every((v) => [...v].length <= 5) &&
+    items(s).every((v) => [...v].length <= width) &&
     new Set(items(s)).size === items(s).length
   const arr = (x, max) => Array.isArray(x) && x.length <= max
   check(
@@ -280,8 +290,8 @@ export function validate(cfg) {
     'Vérifie les quantités de la partie.',
   )
   check(
-    values(cfg.ranks, 32) && values(cfg.suits, 8) && int(cfg.copies, 1, 6),
-    'Paquet · 32 valeurs et 8 familles maximum. Utilise des noms distincts de 1 à 5 caractères.',
+    values(cfg.ranks, 32) && values(cfg.suits, 8, cfg.colors ? 16 : 5) && int(cfg.copies, 1, 6),
+    'Paquet · 32 valeurs et 8 familles maximum. Utilise des valeurs distinctes de 1 à 5 caractères et jusqu’à 16 pour les couleurs.',
   )
   check(arr(cfg.extras, 8))
   for (const g of cfg.extras)
@@ -297,6 +307,7 @@ export function validate(cfg) {
     new Set(allSuits(cfg)).size === allSuits(cfg).length,
     'Chaque famille doit avoir un symbole unique.',
   )
+  validateCards(cfg, allRanks(cfg), check, emblems)
   check(deckSize(cfg) <= 300, 'Limite de 300 cartes par paquet.')
   check(arr(cfg.auction, 8))
   for (const a of cfg.auction)
@@ -339,6 +350,16 @@ export function validate(cfg) {
       )
     const msg = 'Règle ' + (i + 1) + ' · '
     check(
+      r.scope === undefined || ['global', 'ordered', 'first'].includes(r.scope),
+      msg + 'priorité inconnue.',
+    )
+    check(
+      r.icon === undefined ||
+        r.icon === '' ||
+        (typeof r.icon === 'string' && Object.hasOwn(emblems, r.icon)),
+      msg + 'pictogramme inconnu.',
+    )
+    check(
       str(r.name, 56) && typeof r.on === 'string' && Object.hasOwn(events, r.on),
       msg + 'renseigne le nom et le déclencheur.',
     )
@@ -366,9 +387,17 @@ export function validate(cfg) {
             cfg.phases?.some((p) => p.id === v),
             msg + 'phase de destination inconnue.',
           )
+        if (kind === 'card')
+          check(
+            typeof v === 'string' &&
+              (definitions(cfg).some((a) => a.id === v && (!a.face || allRanks(cfg).includes(a.face))) ||
+                (r.off && v.length <= 41)),
+            msg + 'carte action absente du paquet.',
+          )
         if (kind === 'rank' || kind === 'suit')
           check(
-            (kind === 'rank' ? allRanks(cfg) : allSuits(cfg)).includes(v),
+            (kind === 'rank' ? allRanks(cfg) : allSuits(cfg)).includes(v) ||
+              (r.off && typeof v === 'string' && v.length <= 32),
             msg + 'valeur ou famille absente du paquet.',
           )
         if (kind === 'amount' || kind === 'n')
@@ -384,7 +413,24 @@ export function validate(cfg) {
       }
     }
   }
+  checkUniversals(cfg.rules, check)
   validatePlan(cfg, check, deckSize)
+  const mode = format(cfg),
+    n = required(cfg)
+  check(mode === 'solo' || formats.includes(mode), 'Format d’équipes inconnu.')
+  check(!needsTeams(cfg) || n, 'Ces règles nécessitent des équipes.')
+  check(cfg.shareHands === undefined || typeof cfg.shareHands === 'boolean', 'Partage de main invalide.')
+  check(!cfg.shareHands || n, 'Choisis des équipes avant de partager les mains.')
+  if (n) {
+    check(
+      n >= cfg.min && n <= cfg.max,
+      'Le format choisi exige ' + n + ' joueurs. Ajuste les limites de la partie.',
+    )
+    check(
+      deckSize(cfg) >= reserveSize(cfg, n) + Number(cfg.flip) + n * (cfg.hand || 1),
+      'Paquet insuffisant pour les équipes.',
+    )
+  }
   check(new TextEncoder().encode(JSON.stringify(cfg)).length <= 44000, 'Configuration trop volumineuse.')
   return cfg
 }

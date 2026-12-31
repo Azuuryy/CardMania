@@ -258,10 +258,5 @@ export function validatePlan(cfg, check, deckSize) {
   if (uses(cfg, 'compareTotal'))
     check(cfg.limit > 0 && cfg.points, 'Indique un plafond et un barème de points.')
   if (uses(cfg, 'steal')) check(cfg.min >= 2, 'Un tirage chez le voisin nécessite deux joueurs.')
-  if (uses(cfg, 'allies') || uses(cfg, 'enemies'))
-    check(
-      cfg.min === cfg.max && cfg.min >= 4 && cfg.min % 2 === 0,
-      'Les équipes alternées nécessitent un nombre fixe et pair de joueurs, au moins quatre.',
-    )
   if (uses(cfg, 'split')) check(need >= cfg.max, 'Prévois une pile au centre par réserve privée.')
 }
