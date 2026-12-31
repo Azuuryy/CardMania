@@ -416,6 +416,7 @@ export function mount(root, { act, select, sort, toast }) {
 
   function reset() {
     state.cancel?.()
+    clearTimeout(waiting?.timer)
     clearTimeout(gathering?.timer)
     gathering = waiting = null
     for (const s of [...sprites.values()]) discard(s)
@@ -425,6 +426,7 @@ export function mount(root, { act, select, sort, toast }) {
     el.fx.replaceChildren()
   }
 
+  let handIndex = 0
   function update(view, { selected = [], order = [], mode = '', fresh = false } = {}) {
     if (
       fresh ||
@@ -434,6 +436,12 @@ export function mount(root, { act, select, sort, toast }) {
     gather()
     clearTimeout(waiting?.timer)
     waiting = null
+    // Capture focus before the action bar is updated or a hand card loses its tabindex.
+    const active = document.activeElement
+    const inWheel = el.wheel.contains(active)
+    const tableFocused = root.contains(active)
+    const keyboard = tableFocused && active.matches(':focus-visible')
+    const opening = el.wheel.hidden
     const before = state.view,
       still = !before && !fresh
     // Practice hands over the live log, so keep a copy of the lines already seen.
@@ -442,6 +450,9 @@ export function mount(root, { act, select, sort, toast }) {
     state.view = view
     state.mode = mode
     const ids = new Set(view.hand.map((c) => c.id))
+    const removed = state.order.findIndex((id) => !ids.has(id))
+    if (!before) handIndex = 0
+    else if (removed >= 0) handIndex = removed
     state.selected = selected.filter((id) => ids.has(id))
     if (state.press && !ids.has(state.press.id)) state.cancel()
     if (state.press?.drag) {
@@ -576,6 +587,16 @@ export function mount(root, { act, select, sort, toast }) {
     drawCenter()
     placeHand()
     placeHeap()
+    // Never steal focus from the discussion, a dialog or another control outside the table.
+    if (m.picking && opening && (tableFocused || active === document.body)) {
+      el.wheel.querySelector('.color-pick')?.focus({ preventScroll: true })
+    } else if (!m.picking && (inWheel || (keyboard && removed >= 0))) {
+      const next = state.order[Math.min(handIndex, state.order.length - 1)]
+      const target =
+        (!m.finished && sprites.get(next)?.el) || el.moves.querySelector('button:enabled') || title
+      if (target === title) title.tabIndex = -1
+      target.focus({ preventScroll: true })
+    }
     if (still) for (const s of sprites.values()) if (typeof s.id === 'number') Object.assign(s, s.to)
 
     // 4. Everything that moves without showing its face.
@@ -671,6 +692,11 @@ export function mount(root, { act, select, sort, toast }) {
   observer.observe(root)
   return {
     update,
+    refreshSeats(view) {
+      if (!state.L || !state.view) return
+      state.view = view
+      drawChairs()
+    },
     destroy() {
       alive = false
       clearTimeout(gathering?.timer)

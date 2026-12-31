@@ -486,7 +486,7 @@ function practiceMove(move) {
     displayPlay()
   }
 }
-function renderTable(fresh) {
+function renderTable(fresh, presenceOnly = false) {
   openTable()
   const { log, chat, code } = room
   unread = panelOpen() ? 0 : unread + appended(heard, chat).length
@@ -505,7 +505,9 @@ function renderTable(fresh) {
     btn('copy', 'Inviter · ' + code + icon('copy'), 'soft') +
       (isHost() ? btn('reset', 'Retour au salon', 'soft') : ''),
   )
-  displayPlay(fresh)
+  // Chat and connection changes carry the same revision as the last move.
+  if (presenceOnly) scene.refreshSeats(room)
+  else displayPlay(fresh)
 }
 function bindChat() {
   $('#msg').oninput = (e) => {
@@ -589,7 +591,8 @@ function connect() {
           next.phase === 'playing' && !next.cfg.turns && next.cfg.phases?.length
             ? selected.filter((id) => next.hand.some((c) => c.id === id))
             : []
-      renderRoom(fresh)
+      if (same && scene && next.phase !== 'lobby') renderTable(false, true)
+      else renderRoom(fresh)
     }
   }
 }

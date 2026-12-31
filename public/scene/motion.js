@@ -86,6 +86,9 @@ function snap(s) {
   for (const k in s.v) s.v[k] = 0
 }
 export function settle() {
+  // Resume from the current orientation without replaying turns accumulated offscreen.
+  last = performance.now()
+  ring.settle()
   for (const s of [...sprites.values()]) {
     s.landing = null
     snap(s)
@@ -114,15 +117,15 @@ export const ring = {
       this.bumpSpeed = 3.2
     }
     this.dir = dir
-    if (instant)
-      Object.assign(this, {
-        angle: 0,
-        speed: dir * DRIFT,
-        flip: dir < 0 ? 180 : 0,
-        flipSpeed: 0,
-        bump: 0,
-        bumpSpeed: 0,
-      })
+    if (instant) {
+      this.angle = 0
+      this.settle()
+    }
+  },
+  settle() {
+    this.speed = this.running && motion.full ? this.dir * DRIFT : 0
+    this.flip = this.dir < 0 ? 180 : 0
+    this.flipSpeed = this.bump = this.bumpSpeed = 0
   },
   step() {
     this.speed += this.dir * 190

@@ -62,6 +62,84 @@ async function room(key, sizes) {
   return users
 }
 
+async function resumeRing() {
+  const p = await open(1280, 800, { reducedMotion: 'no-preference' }, '/?proto=club')
+  await still(p)
+  const result = await p.evaluate(async () => {
+    const { ring } = await import('/scene/motion.js')
+    ring.set(-1, true)
+    const normal = ring.speed
+    ring.angle = 74
+    ring.set(1, false)
+    ring.set(-1, false)
+    for (let i = 0; i < 10; i++) ring.step()
+    document.dispatchEvent(new Event('visibilitychange'))
+    return { normal, speed: ring.speed, angle: ring.angle, flip: ring.flip, impulse: ring.bumpSpeed }
+  })
+  assert.equal(result.speed, result.normal)
+  assert.equal(result.angle, 74)
+  assert.equal(result.flip, 180)
+  assert.equal(result.impulse, 0)
+}
+
+async function keyboardPlay() {
+  const p = await open(1280, 800, { reducedMotion: 'reduce' }, '/?proto=club')
+  await still(p)
+  const before = await ids(p)
+  await p.locator('.hand-card').nth(2).press('Enter')
+  await p.locator('[data-action=play]').press('Enter')
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.piece), String(before[3]))
+}
+
+async function wheelFocus() {
+  const p = await open(1280, 800, { reducedMotion: 'reduce' }, '/?proto=club')
+  await still(p)
+  const before = await ids(p)
+  await p.locator('.hand-card').last().press('Enter')
+  await p.locator('[data-action=play]').press('Enter')
+  await p.locator('.wheel').waitFor()
+  const focused = () => p.evaluate(() => document.activeElement.dataset.action)
+  assert.equal(await focused(), 'color-0')
+  await p.keyboard.press('ArrowRight')
+  assert.equal(await focused(), 'color-1')
+  await p.keyboard.press('Enter')
+  await p.locator('.wheel').waitFor({ state: 'hidden' })
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.piece), String(before.at(-2)))
+}
+
+async function chatDuringDrop() {
+  const [a, b] = await room('president', [
+    [1280, 800],
+    [960, 800],
+  ])
+  await b.locator('header [data-action=panel]').click()
+  await b.fill('#msg', 'Pendant la pose')
+  // Keep the play on the wire until the unrelated chat snapshot has arrived.
+  await a.evaluate(async () => {
+    const { sprites } = await import('/scene/motion.js')
+    const send = WebSocket.prototype.send
+    WebSocket.prototype.send = function (data) {
+      if (JSON.parse(data).op !== 'act') return send.call(this, data)
+      WebSocket.prototype.send = send
+      window.releasePlay = () => send.call(this, data)
+      window.dropped = sprites.get(JSON.parse(data).ids[0])
+    }
+  })
+  const at = await spot(a, 0)
+  await a.mouse.move(at.x, at.y)
+  await a.mouse.down()
+  await a.mouse.move(620, 300, { steps: 5 })
+  await a.mouse.up()
+  const target = () => a.evaluate(() => ({ ...window.dropped.to }))
+  const pending = await target()
+  await b.press('#msg', 'Enter')
+  await a.locator('.unread', { hasText: '1' }).waitFor()
+  assert.deepEqual(await target(), pending)
+  await a.evaluate(() => window.releasePlay())
+  await a.locator('.on-table').first().waitFor()
+  assert.equal((await ids(a)).length, 25)
+}
+
 async function persistence() {
   const [a, b] = await room('president', [
     [1280, 800],
@@ -460,7 +538,18 @@ async function crowded() {
 }
 
 const only = process.argv[2]
-const jobs = { persistence, gestures, settings, tricks, unread, crowded }
+const jobs = {
+  resumeRing,
+  keyboardPlay,
+  wheelFocus,
+  chatDuringDrop,
+  persistence,
+  gestures,
+  settings,
+  tricks,
+  unread,
+  crowded,
+}
 for (const key of Object.keys(presets)) jobs[key] = () => game(key)
 const queue = Object.entries(jobs).filter(([name]) => !only || only.split(',').includes(name))
 const failed = []
