@@ -131,7 +131,11 @@ async function gather() {
   await a.fill('dialog textarea', pack({ key: 'prisme', cfg: limited }))
   await submit(a)
   await a.locator('.picker .choice', { hasText: 'Duel maison' }).click()
-  await b.getByRole('heading', { name: 'Duel maison', level: 2 }).waitFor()
+  // Each browser receives its own WebSocket update. Only the host renders the selector.
+  await Promise.all([
+    a.locator('#team-mode').waitFor(),
+    b.getByRole('heading', { name: 'Duel maison', level: 2 }).waitFor(),
+  ])
   assert.deepEqual(await a.locator('#team-mode option').allInnerTexts(), ['Chacun pour soi', '2 v 2'])
   await action(a, 'choose')
   await a.locator('.picker [aria-current=true]').getByText('Duel maison').waitFor()
@@ -149,13 +153,21 @@ async function gather() {
   assert.deepEqual([await team(a, 'Hôte'), await team(a, 'Léa')], ['0', '1'])
   await a.locator('.seat', { hasText: 'Léa' }).locator('button').click()
   await a.locator('.pop').getByRole('button', { name: 'Échanger avec Hôte', exact: false }).click()
-  await b.locator('.seat[data-group="0"]', { hasText: 'Léa' }).locator('strong').waitFor()
+  await Promise.all(
+    [a, b].map((p) =>
+      p.locator('.seat[data-group="0"]', { hasText: 'Léa' }).locator('strong').waitFor(),
+    ),
+  )
   assert.equal(await team(a, 'Hôte'), '1')
   // The guest may only move to a team with a free seat.
   await b.locator('.spot button').click()
   assert.equal(await b.locator('.pop [data-action^=bot]').count(), 0)
   await b.locator('.pop').getByRole('button', { name: 'Venir ici' }).click()
-  await b.locator('.seat[data-group="1"]', { hasText: 'Léa' }).locator('strong').waitFor()
+  await Promise.all(
+    [a, b].map((p) =>
+      p.locator('.seat[data-group="1"]', { hasText: 'Léa' }).locator('strong').waitFor(),
+    ),
+  )
   await a.locator('.spot button').click()
   await action(a, 'bot-0')
   await seats(a, 4)
