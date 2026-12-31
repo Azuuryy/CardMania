@@ -614,75 +614,12 @@ aside {
 .send:hover {
   background: #ffe796;
 }
-.felt {
-  border-radius: 18px;
-  background: radial-gradient(ellipse at center, #27534b, #1a3b35);
-  padding: 20px 10px;
-  text-align: center;
-}
-.pile,
-.hand,
 .samples {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   flex-wrap: wrap;
-}
-.pile {
-  min-height: 130px;
-  padding: 15px 0;
-  max-height: 265px;
-  overflow: auto;
-}
-.hand {
-  padding: 8px 0;
-  row-gap: 14px;
-}
-.hand-card[aria-pressed='true'] {
-  transform: translateY(-9px);
-  outline: 3px solid var(--yellow);
-  outline-offset: 1px;
-  border-radius: 7px;
-}
-.hand-card:disabled {
-  opacity: 0.79;
-}
-.card {
-  background: var(--paint);
-  color: var(--color);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  border-radius: 7px;
-  width: 62px;
-  height: 88px;
-  box-shadow: 0 3px 0 #0005;
-  font-size: 19px;
-  line-height: 1.1;
-  overflow: hidden;
-  padding: 7px 4px;
-  letter-spacing: -0.07em;
-}
-.card i {
-  font-style: normal;
-  font-size: 22px;
-  font-weight: 760;
-  text-align: center;
-  margin: auto;
-}
-.card b {
-  font-weight: 900;
-  text-align: left;
-}
-#play .actions {
-  justify-content: center;
-}
-#play .moves {
-  margin: 20px 0;
-}
-#play > .primary {
-  margin-top: 18px;
 }
 @media (max-width: 1110px) {
   .wrap {
@@ -908,14 +845,6 @@ aside {
   .seat svg {
     width: 24px;
   }
-  .card {
-    width: 49px;
-    height: 74px;
-    font-size: 16px;
-  }
-  .card i {
-    font-size: 18px;
-  }
 }
 @media (max-width: 520px) {
   header .wrap {
@@ -954,12 +883,9 @@ aside {
     font-size: 11px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none !important;
-  }
+html[data-motion='reduced'] * {
+  transition: none !important;
 }
-
 .effect {
   display: flex;
   align-items: center;
@@ -969,33 +895,6 @@ aside {
 .effect select {
   width: 105px;
   flex-shrink: 0;
-}
-.card {
-  position: relative;
-}
-.card small {
-  position: absolute;
-  bottom: 2px;
-  right: 4px;
-  color: #13101c;
-  font-weight: 900;
-}
-.card i:not(.long) {
-  font-size: clamp(20px, 2.4vw, 32px);
-}
-.card i.long {
-  font-size: 14px;
-}
-.card b.long {
-  font-size: 13px;
-}
-@media (max-width: 700px) {
-  .card i:not(.long) {
-    font-size: 25px;
-  }
-  .card small {
-    font-size: 12px;
-  }
 }
 @media (max-width: 520px) {
   header .wrap {

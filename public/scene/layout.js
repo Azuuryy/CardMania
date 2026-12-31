@@ -126,8 +126,13 @@ export function seat(L, i) {
   const edge = narrow && !flat
   const compact = north > 1 && (edge || flat)
   if (sides && (k === 1 || k === n - 1)) {
-    const x = edge ? 28 : cx - felt.w / 2 - 4
-    return { x: k === 1 ? x : 2 * cx - x, y: edge ? felt.y + 22 : felt.y + felt.h / 2, compact }
+    const x = edge ? 28 : Math.max(28, cx - felt.w / 2 - 4)
+    return {
+      x: k === 1 ? x : 2 * cx - x,
+      y: edge ? felt.y + 22 : felt.y + felt.h / 2,
+      compact,
+      side: k === 1 ? 'west' : 'east',
+    }
   }
   const spread = north > 1 ? Math.min(150, (edge ? L.W - 140 : felt.w * 0.74) / (north - 1)) : 0
   return { x: cx + (k - (sides ? 2 : 1) - (north - 1) / 2) * spread, y, compact }

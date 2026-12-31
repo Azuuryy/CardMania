@@ -1,13 +1,15 @@
-import { gestures, capturePositions, animateCards } from './gestures.js'
 import { minimum, limit, required, format, sizes, available, spaces, label } from './teams.js'
-import { announceEffect, ordered } from './desk.js'
+import { ordered } from './desk.js'
 import { logo, icon, hero, tile, avatar, colors } from './art.js'
 import { presets, items, upgrade, blank } from './games.js'
 import { canBot } from './rules.js'
 import { studio } from './studio.js'
-import { table, immersive, seat, ruleBook, toggleCard, sandbox, styles } from './table.js'
+import { ruleBook, toggleCard, sandbox, styles } from './table.js'
+import { esc, btn } from './html.js'
+import { mount } from './scene/scene.js'
+import { motion } from './scene/motion.js'
+import { audio } from './scene/effects.js'
 let ordering = localStorage.getItem('handOrder') || ''
-const themeClass = () => (style === 'walnut' ? 'club walnut' : style)
 let style = localStorage.getItem('tableTheme') || 'club',
   practice = null,
   robotTimer = null,
@@ -18,16 +20,12 @@ const prototype = params.get('proto')
 
 const $ = (s) => document.querySelector(s)
 const modal = $('dialog')
-const esc = (t) =>
-  String(t)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
 const read = (key, fallback) => JSON.parse(localStorage.getItem(key) || 'null') ?? fallback
 const save = (key, v) => localStorage.setItem(key, JSON.stringify(v))
 let profile = read('profile', { name: 'Joueur' + Math.floor(100 + Math.random() * 900), avatar: 1 })
 let sound = read('sound', true),
+  scene = null,
+  seen = 0,
   library = read('games', []).map(({ key, cfg }) => ({ key, cfg: upgrade(key, cfg) })),
   saved = false
 let room = null,
@@ -38,10 +36,9 @@ let room = null,
   ctx,
   draft = '',
   pending = false
+audio.on = sound
 const invite = params.get('salon')
 const fields = (f) => Object.fromEntries(new FormData(f))
-const btn = (action, label, cls = '', attrs = '') =>
-  `<button type="button" class="${cls}" data-action="${action}" ${attrs}>${label}</button>`
 const tool = (action, symbol, title) =>
   btn(action, icon(symbol), 'tool', `title="${title}" aria-label="${title}"`)
 const submit = (label, cls = 'primary') => `<button class="${cls}" type="submit">${label}</button>`
@@ -146,29 +143,44 @@ function preferences() {
        )
        .join('')}</div>
     </fieldset>
-    <label class="audio-pref">${icon('sound')} Effets sonores<input type="checkbox" name="audio" ${sound ? 'checked' : ''}></label>
+    <fieldset><legend>Animations</legend><div class="motion-options">${[
+      [
+        'system',
+        'Système',
+        motion.systemReduced ? 'Réduites sur cet appareil' : 'Complètes sur cet appareil',
+      ],
+      ['full', 'Complètes', 'Toujours, dans ce jeu'],
+      ['reduced', 'Réduites', 'Presque aucun mouvement'],
+    ]
+      .map(
+        ([v, name, note]) =>
+          `<label><input type="radio" name="movement" value="${v}" ${motion.mode === v ? 'checked' : ''}><span>${name}<small>${note}</small></span></label>`,
+      )
+      .join('')}</div></fieldset>
+    <label class="audio-pref">${icon('sound')} Effets sonores<input type="checkbox" name="sounds" ${sound ? 'checked' : ''}></label>
     ${submit('Appliquer')}
    </form>`,
-    ({ theme, audio }) => {
+    ({ theme, movement, sounds }) => {
       if (!Object.hasOwn(styles, theme)) return
-      const changed = style !== theme
       style = theme
-      sound = !!audio
+      sound = audio.on = !!sounds
+      motion.set(movement)
+      $('.notice')?.remove()
       save('sound', sound)
       localStorage.setItem('tableTheme', style)
       if (practice?.fixture) history.replaceState(null, '', '/?proto=' + style)
       modal.close()
-      if (changed && practice) renderPractice()
-      else if (changed && room && room.phase !== 'lobby') renderRoom()
+      paintTable()
       $('header [data-action=settings]')?.focus({ preventScroll: true })
     },
   )
 }
 function header() {
+  $('header').written = null
   $('header').innerHTML = `<div class="wrap row">
     ${btn(room ? 'exit' : 'home', logo + 'CardMania', 'brand')}
     ${room ? '' : `<nav>${btn('home', 'Jouer', saved ? '' : 'active')}${btn('saved', 'Mes jeux', saved ? 'active' : '')}${btn('compare', 'Essayer une table', 'compare')}</nav>`}
-    <div class="end">${room && room.phase !== 'lobby' ? screenButton() : ''}${settingsButton()}${tool('help', 'help', 'Aide')}
+    <div class="end">${settingsButton()}${tool('help', 'help', 'Aide')}
     ${room ? btn('exit', icon('back') + 'Quitter', 'soft') : btn('profile', avatar(profile.avatar) + '<span>' + esc(profile.name) + '</span>' + icon('down'), 'profile')}</div>
   </div>`
 }
@@ -176,7 +188,7 @@ const meta = (cfg) =>
   `${icon('users')} ${required(cfg) ? format(cfg) + ' · ' + required(cfg) : cfg.min === cfg.max ? cfg.min : cfg.min + '–' + cfg.max} joueurs`
 const games = () => (saved ? library : Object.entries(presets).map(([key, cfg]) => ({ key, cfg })))
 function home() {
-  closeTable()
+  leaveTable()
   header()
   $('main').innerHTML = `<div class="wrap">
     ${
@@ -326,35 +338,127 @@ function beginPractice(key = 'prisme', cfg = presets.prisme, fixture = true) {
   modal.close()
   selected = []
   if (fixture) history.replaceState(null, '', '/?proto=' + style)
-  renderPractice()
+  renderPractice(true)
 }
 function orderFor(view) {
   if (Array.isArray(ordering)) ordering = ordered(view.hand, ordering).map((c) => c.id)
   return ordering
 }
-function renderPractice() {
-  const previous = rememberTable()
+/* ---------- Table page: mounted once, then updated ---------- */
+function paintTable() {
+  document.body.dataset.table = style
+  const root = $('#play')
+  if (root) for (const name of Object.keys(styles)) root.classList.toggle(name, name === style)
+}
+function openTable() {
+  if (scene) return
+  $('main').innerHTML = `<div class="table-page">
+    <section id="play" class="scene"></section>
+    <aside id="panel" class="panel" aria-label="Activité et discussion" hidden>
+      <div class="row"><h3>Activité</h3>${tool('panel', 'close', 'Fermer le panneau')}</div>
+      <div class="feed" aria-live="polite"></div>
+      ${
+        practice
+          ? ''
+          : `<h3>Discussion</h3><div class="chat" aria-live="polite"></div>
+      <form id="chat"><input id="msg" aria-label="Message" maxlength="180" required placeholder="Écrire un message…" autocomplete="off" value="${esc(draft)}"><button class="tool send" aria-label="Envoyer le message">${icon('send')}</button></form>
+      <div class="panel-end"></div>`
+      }
+    </aside>
+    ${
+      motion.mode === 'system' && motion.systemReduced && !localStorage.getItem('motionNotice')
+        ? `<div class="notice" role="region" aria-label="Animations"><p>Ton système réduit les animations.</p>${btn('motion-full', 'Activer dans le jeu', 'main')}${btn('motion-system', 'Laisser ainsi')}</div>`
+        : ''
+    }</div>`
+  document.body.classList.add('at-table')
+  seen = room?.chat.length || 0
+  if (!practice) bindChat()
+  scene = mount($('#play'), {
+    act,
+    toast,
+    select(id) {
+      selected = toggleCard(practice ? practice.view() : room, selected, id)
+      displayPlay()
+    },
+    sort(order) {
+      ordering = order
+      displayPlay()
+    },
+  })
+  paintTable()
+}
+function leaveTable() {
+  closeTable()
+  scene?.destroy()
+  scene = null
+  document.body.classList.remove('at-table')
+}
+function write(node, html) {
+  if (!node || node.written === html) return
+  const focused = node.contains(document.activeElement) && document.activeElement.dataset.action
+  node.innerHTML = node.written = html
+  if (focused) node.querySelector(`[data-action="${focused}"]`)?.focus({ preventScroll: true })
+}
+function displayPlay(fresh = false) {
+  const view = practice ? practice.view() : room
+  const order = ordered(view.hand, orderFor(view)).map((c) => c.id)
+  const mode = Array.isArray(ordering) ? '' : ordering
+  scene.update(view, { selected, order, mode, fresh })
+}
+const panelOpen = () => !$('#panel')?.hidden
+function tableHeader(title, middle, end) {
+  const news = !practice && !panelOpen() ? room.chat.length - seen : 0
+  write(
+    $('header'),
+    `<div class="table-bar"><div class="where">${middle}<h2>${esc(title)}</h2></div><div class="end">${end}
+    ${btn('panel', icon('chat') + (news > 0 ? '<b class="unread">' + news + '</b>' : ''), 'tool', `aria-expanded="${panelOpen()}" aria-controls="panel" aria-label="${practice ? 'Activité' : 'Discussion et activité'}${news > 0 ? ' · ' + news + ' non lu' + (news > 1 ? 's' : '') : ''}" title="${practice ? 'Activité' : 'Discussion'}"`)}
+    ${tool('settings', 'gear', 'Paramètres')}${screenButton()}</div></div>`,
+  )
+}
+const feed = (log) =>
+  log
+    .slice(-10)
+    .map((t) => '<p>' + esc(t) + '</p>')
+    .join('')
+function togglePanel() {
+  const panel = $('#panel')
+  panel.hidden = !panel.hidden
+  if (room) seen = room.chat.length
+  practice ? practiceHeader() : roomHeader()
+  if (!panel.hidden) {
+    const chat = panel.querySelector('.chat')
+    if (chat) chat.scrollTop = chat.scrollHeight
+    ;(panel.querySelector('#msg') || panel.querySelector('button')).focus({ preventScroll: true })
+  } else $('header [data-action=panel]')?.focus({ preventScroll: true })
+}
+const practiceHeader = () =>
+  tableHeader(
+    practice.r.cfg.title,
+    tool('stop', 'back', 'Accueil'),
+    tool('restart', 'redo', practice.fixture ? 'Réinitialiser' : 'Redistribuer') +
+      tool('book', 'help', 'Règles') +
+      tool('work', 'edit', 'Atelier'),
+  )
+const roomHeader = () =>
+  tableHeader(
+    room.cfg.title,
+    btn(
+      'exit',
+      icon('back') + '<span>Quitter</span>',
+      'tool leave',
+      'aria-label="Quitter" title="Quitter"',
+    ),
+    btn('copy', 'Salon <b>' + room.code + '</b>' + icon('copy'), 'code') +
+      tool('rules', 'help', 'Règles'),
+  )
+function renderPractice(fresh = false) {
   clearTimeout(robotTimer)
   const view = practice.view(),
-    { cfg, players, me, turn, phase } = view
-  $('header').innerHTML =
-    '<div class="wrap row">' +
-    btn('stop', logo + 'CardMania', 'brand', 'aria-label="CardMania"') +
-    '<div class="end">' +
-    screenButton() +
-    settingsButton() +
-    btn('book', icon('help') + 'Règles', 'soft', 'aria-label="Règles"') +
-    btn('work', icon('edit') + 'Atelier', 'soft') +
-    btn('stop', icon('back') + 'Accueil', 'soft') +
-    '</div></div>'
-  $('main').innerHTML = `<div class="wrap room demo">
-    <div class="row heading"><div><small>PARTIE LOCALE</small><h2>${esc(cfg.title)}</h2></div>
-    ${btn('restart', practice.fixture ? 'Réinitialiser' : 'Redistribuer', 'outline')}</div>
-    <section class="surface scene ${themeClass()}">
-    ${immersive(style) ? '' : '<div class="seats">' + players.map((p, i) => seat(p, i, me, turn, cfg)).join('') + '</div>'}
-    <div id="play">${table(view, selected, style, orderFor(view))}</div></section>
-    <div class="row demolog"><span>${esc(view.log.at(-1))}</span></div></div>`
-  animateMoves(previous)
+    { phase, turn, cfg } = view
+  openTable()
+  practiceHeader()
+  write($('#panel .feed'), feed(view.log))
+  displayPlay(fresh)
   if (phase === 'playing' && turn !== 0 && cfg.turns) {
     robotTimer = setTimeout(
       () => {
@@ -366,7 +470,7 @@ function renderPractice() {
           toast(e.message)
         }
       },
-      view.trace?.length ? 1350 : 870,
+      view.trace?.length ? 1350 : 1000,
     )
   }
 }
@@ -377,6 +481,40 @@ function practiceMove(move) {
     renderPractice()
   } catch (e) {
     toast(e.message)
+    displayPlay()
+  }
+}
+function renderTable(fresh) {
+  openTable()
+  roomHeader()
+  const { log, chat, code } = room
+  if (panelOpen()) seen = chat.length
+  write($('#panel .feed'), feed(log))
+  const box = $('#panel .chat')
+  const text =
+    chat.map((m) => `<p><b>${esc(m.name)}</b> ${esc(m.text)}</p>`).join('') || '<p>Aucun message.</p>'
+  if (box.written !== text) {
+    write(box, text)
+    box.scrollTop = box.scrollHeight
+  }
+  write(
+    $('.panel-end'),
+    btn('copy', 'Inviter · ' + code + icon('copy'), 'soft') +
+      (isHost() ? btn('reset', 'Retour au salon', 'soft') : ''),
+  )
+  displayPlay(fresh)
+}
+function bindChat() {
+  $('#msg').oninput = (e) => {
+    draft = e.target.value
+  }
+  $('#chat').onsubmit = (e) => {
+    e.preventDefault()
+    if (draft.trim()) {
+      send({ op: 'chat', text: draft })
+      draft = ''
+      $('#msg').value = ''
+    }
   }
 }
 function syncConnection() {
@@ -407,7 +545,7 @@ function connect() {
   ws.onmessage = (e) => {
     const data = JSON.parse(e.data)
     if (data.error) {
-      if (room?.phase === 'lobby') renderRoom()
+      if (room) renderRoom()
       pending = false
       return toast(data.error)
     }
@@ -429,7 +567,9 @@ function connect() {
         clearTimeout(robotTimer)
         practice = null
         returnEditor = null
+        leaveTable()
       }
+      const fresh = !!room && room.phase !== 'playing' && next.phase === 'playing'
       if (!room || room.phase !== next.phase || (pending && room.revision !== next.revision)) {
         modal.close()
         pending = false
@@ -446,8 +586,7 @@ function connect() {
           next.phase === 'playing' && !next.cfg.turns && next.cfg.phases?.length
             ? selected.filter((id) => next.hand.some((c) => c.id === id))
             : []
-      header()
-      renderRoom()
+      renderRoom(fresh)
     }
   }
 }
@@ -577,29 +716,25 @@ document.addEventListener('change', ({ target: el }) => {
     send({ op: 'team', index: +el.dataset.member, team, swap })
   }
 })
-function renderRoom() {
-  if (room.phase === 'lobby') closeTable()
-  const previous = rememberTable()
-  const { cfg, players, me, code, phase, key, log, chat, turn } = room
-  const host = isHost(),
-    waiting = phase === 'lobby'
+function renderRoom(fresh = false) {
+  if (room.phase !== 'lobby') return renderTable(fresh)
+  leaveTable()
+  header()
+  const { cfg, players, me, code, key, log, chat } = room
+  const host = isHost()
   const focus = document.activeElement?.id === 'msg'
-  const seats = players.map((p, i) =>
-    !waiting
-      ? seat(p, i, me, turn, cfg)
-      : `<div class="seat">
+  const seats = players.map(
+    (p, i) => `<div class="seat">
     ${avatar(p.avatar)}<div><strong>${esc(p.name)}${i === me ? ' (toi)' : ''}</strong>
     <small>${!p.online ? 'Hors ligne' : p.host ? 'Hôte' : p.bot ? 'Robot' : 'Invité'}</small></div>
-    ${waiting && p.bot && host ? tool('remove-' + i, 'close', 'Retirer le robot') : ''}</div>`,
+    ${p.bot && host ? tool('remove-' + i, 'close', 'Retirer le robot') : ''}</div>`,
   )
 
   $('main').innerHTML = `<div class="wrap room">
     <div class="row heading"><h2>${cfg ? esc(cfg.title) : 'Salon privé'}</h2><div class="actions">${btn('copy', 'Salon <b>' + code + '</b>' + icon('copy'), 'soft')}
       ${cfg ? btn('rules', icon('settings') + 'Règles', 'outline') : ''}</div></div>
-    <div class="board"><section class="surface ${waiting ? '' : 'scene ' + themeClass()}">
-    ${
-      waiting
-        ? `<div class="salon-choice">
+    <div class="board"><section class="surface">
+      <div class="salon-choice">
           <div class="banner ${key || 'libre'}">${tile(key || 'libre')}</div>
           <div><h3>${cfg ? esc(cfg.title) : 'À quoi on joue ?'}</h3>
           <p>${cfg ? meta(cfg) : host ? 'Invite tes amis ou choisis un jeu pour commencer.' : 'L’hôte va choisir un jeu.'}</p>
@@ -609,9 +744,7 @@ function renderRoom() {
       ${host && cfg && canBot(cfg) && players.length < limit(cfg) ? btn('bot', icon('plus') + 'Robot', 'soft') : ''}</div>
       ${roster(room, seats)}
       <p>${!cfg ? '' : players.length < minimum(cfg) ? 'Il faut au moins ' + minimum(cfg) + ' joueurs pour commencer.' : host ? 'Tout le monde est là ?' : 'En attente du lancement par l’hôte.'}</p>
-      <div class="actions">${host && cfg ? btn('start', icon('play') + 'Lancer la partie', 'primary', players.length < minimum(cfg) || players.some((p) => !p.online) ? 'disabled' : '') : ''}${btn('copy', icon('copy') + 'Inviter par lien', 'outline')}</div>`
-        : `${immersive(style) ? '' : '<div class="seats">' + seats.join('') + '</div>'}<div id="play"></div>`
-    }
+      <div class="actions">${host && cfg ? btn('start', icon('play') + 'Lancer la partie', 'primary', players.length < minimum(cfg) || players.some((p) => !p.online) ? 'disabled' : '') : ''}${btn('copy', icon('copy') + 'Inviter par lien', 'outline')}</div>
     </section>
     <aside><h3>Activité</h3><div class="feed" aria-live="polite">${
       log
@@ -621,29 +754,10 @@ function renderRoom() {
     }</div>
       <h3>Discussion</h3><div class="chat" aria-live="polite">${chat.map((m) => `<p><b>${esc(m.name)}</b> ${esc(m.text)}</p>`).join('') || '<p>Aucun message.</p>'}</div>
       <form id="chat"><input id="msg" aria-label="Message" maxlength="180" required placeholder="Écrire un message…" autocomplete="off" value="${esc(draft)}"><button class="tool send" aria-label="Envoyer le message">${icon('send')}</button></form>
-      ${host && !waiting ? btn('reset', 'Retour au salon', 'soft') : ''}
     </aside></div></div>`
-  if (!waiting) {
-    displayPlay()
-    animateMoves(previous)
-  }
   $('.chat').scrollTop = $('.chat').scrollHeight
-  $('#msg').oninput = (e) => {
-    draft = e.target.value
-  }
-  $('#chat').onsubmit = (e) => {
-    e.preventDefault()
-    if (draft.trim()) {
-      send({ op: 'chat', text: draft })
-      draft = ''
-      $('#msg').value = ''
-    }
-  }
+  bindChat()
   if (focus) $('#msg').focus({ preventScroll: true })
-}
-function displayPlay() {
-  const view = practice ? practice.view() : room
-  $('#play').innerHTML = table(view, selected, style, orderFor(view))
 }
 function confirmAction(title, text, label, fn) {
   show(title, `<form><p>${text}</p>${submit(label)}</form>`, () => {
@@ -651,93 +765,8 @@ function confirmAction(title, text, label, fn) {
     fn()
   })
 }
-// Card values and hit areas stay fixed while the decorative table tilts.
-const motion = matchMedia('(prefers-reduced-motion: reduce)')
-// Capture public cards only, immediately before replacing the table DOM.
-// A WebSocket refresh without a card change must not replay the animation.
-function rememberTable() {
-  if (motion.matches || !$('#play .felt')) return null
-  const previous = new Map()
-  capturePositions(previous)
-  previous.trace = document.querySelector('#play .trace')?.textContent
-  for (const card of document.querySelectorAll('#play [data-piece]')) {
-    previous.set(card.dataset.piece, {
-      inHand: !!card.closest('.hand'),
-      rect: card.getBoundingClientRect(),
-    })
-  }
-  return previous
-}
-function animateMoves(before, reorder = false) {
-  if (motion.matches) return
-  if (!before) {
-    const cards = [...document.querySelectorAll('#play .hand-card')].slice(0, 32)
-    for (const [i, c] of cards.entries())
-      c.animate(
-        [
-          {
-            opacity: 0,
-            translate: (cards.length / 2 - i) * 20 + 'px -180px',
-            rotate: '-42deg',
-            transform: 'perspective(550px) rotateY(145deg)',
-            scale: 0.45,
-          },
-          { opacity: 1, translate: '0 0', rotate: '0deg', scale: 1 },
-        ],
-        {
-          duration: 480,
-          delay: i * (cards.length > 12 ? 22 : 54),
-          fill: 'backwards',
-          easing: 'ease-out',
-        },
-      )
-    return
-  }
-  const latest = document.querySelector('#play .pile .card:last-child')
-  if (
-    !reorder &&
-    (before.trace !== document.querySelector('#play .trace')?.textContent ||
-      (latest && !before.has(latest.dataset.piece)) ||
-      before.get(latest?.dataset.piece)?.inHand)
-  )
-    announceEffect(practice ? practice.view() : room)
-  animateCards(before, reorder, practice ? practice.view() : room)
-}
-gestures({
-  state: () => (practice ? practice.view() : room),
-  selection: () => selected,
-  select: (ids) => {
-    selected = ids
-    displayPlay()
-  },
-  play: act,
-  toast,
-  sort: (order, id, rect) => {
-    const before = rememberTable()
-    if (rect && before?.has(String(id))) before.get(String(id)).rect = rect
-    ordering = order
-    displayPlay()
-    animateMoves(before, true)
-    if (!rect) document.querySelector('[data-action="card-' + id + '"]')?.focus({ preventScroll: true })
-  },
-})
-document.addEventListener('pointermove', (e) => {
-  if (e.pointerType !== 'mouse' || modal.open || motion.matches) return
-  const felt = e.target.closest('.orbit .felt')
-  if (!felt) return
-  const rect = felt.getBoundingClientRect()
-  felt.style.setProperty('--tilt', ((e.clientX - rect.x) / rect.width - 0.5) * 8 + 'deg')
-  felt.style.setProperty('--pitch', ((e.clientY - rect.y) / rect.height - 0.5) * 10 + 'deg')
-})
-document.addEventListener('pointerout', (e) => {
-  const felt = e.target.closest('.orbit .felt')
-  if (felt && !felt.contains(e.relatedTarget)) {
-    felt.style.removeProperty('--tilt')
-    felt.style.removeProperty('--pitch')
-  }
-})
 document.addEventListener('click', async (e) => {
-  const button = e.target.closest('button')
+  const button = e.target.closest('button, .color-pick')
   if (!button) return
   clickSound()
   const a = button.dataset.action
@@ -746,6 +775,12 @@ document.addEventListener('click', async (e) => {
     i = Number(n)
   const state = practice ? practice.view() : room
   switch (op) {
+    case 'panel':
+      return togglePanel()
+    case 'motion':
+      localStorage.setItem('motionNotice', '1')
+      motion.set(n)
+      return $('.notice').remove()
     case 'fullscreen':
       return expandTable()
     case 'collapse':
@@ -865,26 +900,17 @@ document.addEventListener('click', async (e) => {
         ordering = localStorage.getItem('handOrder') || ''
         practice.restart()
         selected = []
-        return renderPractice()
+        return renderPractice(true)
       }
       return send({ op })
     case 'mix':
     case 'bot':
     case 'remove':
       return send({ op, index: i })
-    case 'sort': {
-      const before = rememberTable()
+    case 'sort':
       ordering = ordering === n ? '' : n
       localStorage.setItem('handOrder', ordering)
-      displayPlay()
-      animateMoves(before, true)
-      document.querySelector('[data-action="' + a + '"]')?.focus({ preventScroll: true })
-      return
-    }
-    case 'card':
-      selected = toggleCard(state, selected, i)
-      displayPlay()
-      return $(`[data-action="card-${i}"]`)?.focus({ preventScroll: true })
+      return displayPlay()
     case 'bet':
       return show(
         'Miser des jetons',

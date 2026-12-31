@@ -21,7 +21,9 @@ import {
   validate,
   canBot,
 } from './rules.js'
-import { esc, card, summary } from './table.js'
+import { summary } from './table.js'
+import { esc } from './html.js'
+import { face } from './scene/faces.js'
 
 const options = (dict, selected) =>
   Object.entries(dict)
@@ -151,7 +153,7 @@ export function studio(modal, initial, { label, commit, test, toast }) {
     const examples = [0, 1, 2]
       .map((j) => {
         const suit = [1, 0, 2][j] % Math.max(1, suits.length)
-        return card(
+        return face(
           {
             suit,
             symbol: suits[suit] || '?',
@@ -289,7 +291,7 @@ export function studio(modal, initial, { label, commit, test, toast }) {
       type: a.neutral ? 'wild' : 'action',
     }
     const count = (a.neutral ? 1 : items(cfg.suits).length) * (a.copies || 0)
-    return `<div class="action-sample">${card(sample, temp)}<div><strong>${esc(a.name)}</strong><p>${a.face ? 'Effet sur les ' + esc(a.face) + ' du paquet' : count + ' exemplaire' + (count === 1 ? '' : 's') + ' · ' + (a.neutral ? 'Joker sans couleur' : cfg.colors ? 'Toutes les couleurs' : 'Toutes les familles')}</p><small>${summary(r, temp)}</small></div></div>`
+    return `<div class="action-sample">${face(sample, temp)}<div><strong>${esc(a.name)}</strong><p>${a.face ? 'Effet sur les ' + esc(a.face) + ' du paquet' : count + ' exemplaire' + (count === 1 ? '' : 's') + ' · ' + (a.neutral ? 'Joker sans couleur' : cfg.colors ? 'Toutes les couleurs' : 'Toutes les familles')}</p><small>${summary(r, temp)}</small></div></div>`
   }
   function action() {
     const ops = Object.fromEntries(

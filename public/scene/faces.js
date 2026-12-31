@@ -168,17 +168,14 @@ export const back = `<svg viewBox="0 0 100 140" aria-hidden="true"><rect x="2" y
   )
   .join('')}${g(50, 70, 0, 0.52, p(shapes['♠'], white, 7) + g(0, 7, 0, 0.95, smile(ink)))}</svg>`
 
+export const titleOf = (c, cfg) =>
+  [c.value, c.type === 'wild' && cfg.colors ? 'Joker' : c.symbol, ...rulesOf(c, cfg).map((r) => r.name)]
+    .filter(Boolean)
+    .join(' · ')
 // Safe to print as HTML and to use inside an attribute.
-export const describe = (c, cfg) =>
-  esc(
-    [
-      c.value,
-      c.type === 'wild' && cfg.colors ? 'Joker' : c.symbol,
-      ...rulesOf(c, cfg).map((r) => r.name),
-    ]
-      .filter(Boolean)
-      .join(' · '),
-  )
+export const describe = (c, cfg) => esc(titleOf(c, cfg))
+export const face = (c, cfg) =>
+  `<span class="card-face" role="img" aria-label="${describe(c, cfg)}">${front(c, cfg)}</span>`
 // A small label standing for a card in lists: exposed groups, hands of team-mates.
 export function mini(c, cfg) {
   const isRed = c.symbol === '♥' || c.symbol === '♦'
@@ -186,5 +183,5 @@ export function mini(c, cfg) {
   const tone = cfg.colors ? contrast(paint) : isRed ? '#d9322d' : ink
   const { name, plus } = emblem(c, cfg)
   const label = cfg.colors ? plus || glyph(name) || esc(c.value) : esc(c.value) + '<br>' + esc(c.symbol)
-  return `<span class="card mini" data-piece="${Number(c.id)}" style="--paint:${paint};--tone:${tone}" role="img" aria-label="${describe(c, cfg)}">${label}</span>`
+  return `<span class="mini-card" data-piece="${Number(c.id)}" style="--paint:${paint};--tone:${tone}" role="img" aria-label="${describe(c, cfg)}">${label}</span>`
 }

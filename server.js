@@ -26,7 +26,6 @@ const files = {
   '/scene/input.js': ['public/scene/input.js', 'text/javascript'],
   '/scene/effects.js': ['public/scene/effects.js', 'text/javascript'],
   '/teams.js': ['public/teams.js', 'text/javascript'],
-  '/gestures.js': ['public/gestures.js', 'text/javascript'],
   '/play.css': ['public/play.css', 'text/css'],
   '/policy.js': ['public/policy.js', 'text/javascript'],
   '/arrange.js': ['public/arrange.js', 'text/javascript'],

@@ -1,0 +1,358 @@
+// The table itself: cards that persist, gestures, every game at two sizes, motion settings.
+import { chromium } from 'playwright'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import assert from 'node:assert/strict'
+import { presets } from '../public/games.js'
+import { canBot } from '../public/rules.js'
+import { required } from '../public/teams.js'
+
+const server = spawn(process.execPath, ['server.js'], {
+  env: { ...process.env, PORT: '0', HOST: '127.0.0.1' },
+})
+const [output] = await once(server.stdout, 'data')
+const url = 'http://127.0.0.1:' + output.toString().trim().split(' ').at(-1)
+const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' })
+const errors = []
+
+async function open(width, height, options = {}, path = '/') {
+  const context = await browser.newContext({ viewport: { width, height }, ...options })
+  const p = await context.newPage()
+  p.setDefaultTimeout(process.env.CI ? 12000 : 5000)
+  p.on('pageerror', (e) => errors.push(e.stack))
+  if (options.fast)
+    await p.addInitScript(() => {
+      const wait = window.setTimeout
+      window.setTimeout = (fn, ms, ...rest) => wait(fn, ms / 25, ...rest)
+    })
+  await p.goto(url + path)
+  return p
+}
+const press = (p, action) => p.locator(`[data-action="${action}"]`).first().click()
+const submit = (p) => p.locator('dialog button[type=submit]').click()
+const still = (p) =>
+  p.waitForFunction(
+    () => document.querySelector('.hand-card') && !document.querySelector('.scene [data-flight]'),
+    null,
+    { polling: 50 },
+  )
+const ids = (p) =>
+  p.locator('.hand-card').evaluateAll((nodes) => nodes.map((el) => Number(el.dataset.piece)))
+const spot = (p, i) =>
+  p
+    .locator('.hand-card')
+    .nth(i)
+    .evaluate((el) => {
+      const b = el.getBoundingClientRect()
+      return { x: b.x + b.width / 2 - el.offsetWidth / 2 + 9, y: b.y + b.height / 2 }
+    })
+async function room(key, sizes) {
+  const users = []
+  for (const [i, size] of sizes.entries()) {
+    const p = await open(...size)
+    if (!i) await p.locator('.tile.' + key).click()
+    else await p.goto(users[0].url())
+    await submit(p)
+    await p.locator('.heading b').waitFor()
+    if (i) await users[0].locator('.seat').nth(i).waitFor()
+    users.push(p)
+  }
+  await press(users[0], 'start')
+  for (const p of users) await still(p)
+  return users
+}
+
+async function persistence() {
+  const [a, b] = await room('president', [
+    [1280, 800],
+    [390, 844],
+  ])
+  // Everyone sits at the bottom of their own screen, with the other player opposite.
+  assert.equal(await a.locator('.chair.self').getAttribute('data-seat'), '0')
+  assert.equal(await b.locator('.chair.self').getAttribute('data-seat'), '1')
+  const facing = await b.locator('.chair[data-seat="0"] .portrait').boundingBox()
+  const own = await b.locator('.hand-card').first().boundingBox()
+  assert.ok(facing.y < 150 && own.y > 500)
+
+  await a.evaluate(() => (window.first = document.querySelector('.hand-card')))
+  await a.locator('.hand-card').first().press('Enter')
+  assert.equal(await a.locator('.hand-card').first().getAttribute('aria-pressed'), 'true')
+  await b.locator('header [data-action=panel]').click()
+  await b.fill('#msg', 'Coucou <b>toi</b>')
+  await b.press('#msg', 'Enter')
+  await a.locator('.unread', { hasText: '1' }).waitFor()
+  assert.ok(await a.evaluate(() => window.first === document.querySelector('.hand-card')))
+  assert.equal(await a.locator('.hand-card').first().getAttribute('aria-pressed'), 'true')
+  await a.locator('header [data-action=panel]').click()
+  assert.equal(await a.locator('.unread').count(), 0)
+  assert.equal(await a.locator('.chat p').innerText(), (await b.locator('.chat p').innerText()).trim())
+  assert.equal(await a.locator('.chat p b').count(), 1)
+
+  // Typing survives a move by somebody else.
+  await b.fill('#msg', 'brouillon')
+  await a.locator('header [data-action=panel]').click()
+  await press(a, 'play')
+  await b.locator('.on-table').first().waitFor()
+  assert.equal(await b.locator('#msg').inputValue(), 'brouillon')
+  assert.ok(await b.evaluate(() => document.activeElement.id === 'msg'))
+
+  // Reloading in the middle of a round shows the hand at once, without dealing it again.
+  await a.reload()
+  await a.locator('.hand-card').first().waitFor()
+  assert.equal(await a.locator('.scene [data-flight]').count(), 0)
+  assert.equal(await a.locator('.hand-card').count(), 25)
+
+  // A state that arrives while a card is held leaves it in the hand of the player.
+  await a.mouse.move(4, 70)
+  const from = await spot(a, 3)
+  const held = (await ids(a))[3]
+  await a.mouse.move(from.x, from.y)
+  await a.mouse.down()
+  await a.mouse.move(640, 330, { steps: 6 })
+  await b.locator('header [data-action=panel]').click()
+  await press(b, 'pass')
+  await a.locator('.chair.self.playing').waitFor()
+  await a.waitForTimeout(250)
+  const now = await a.locator(`.hand-card[data-piece="${held}"]`).boundingBox()
+  assert.ok(Math.abs(now.x + now.width / 2 - 640) < 14 && Math.abs(now.y + now.height / 2 - 330) < 14)
+  await a.keyboard.press('Escape')
+  await a.mouse.up()
+  await still(a)
+  assert.equal((await ids(a))[3], held)
+}
+
+async function gestures() {
+  const p = await open(1280, 900, {}, '/?proto=club')
+  await still(p)
+  const before = await ids(p)
+  const card = p.locator('.hand-card')
+  await card.nth(1).focus()
+  await p.keyboard.press('ArrowRight')
+  await p.keyboard.press('Alt+ArrowRight')
+  assert.deepEqual(
+    await ids(p),
+    [0, 1, 3, 2, 4, 5, 6].map((i) => before[i]),
+  )
+  assert.equal(await p.evaluate(() => Number(document.activeElement.dataset.piece)), before[2])
+  await p.keyboard.press('Enter')
+  assert.equal(
+    await p.locator('.hand-card[aria-pressed=true]').getAttribute('data-piece'),
+    String(before[2]),
+  )
+  await p.keyboard.press('Enter')
+  // The blue 7 does not fit on the red 9: it comes back and the reason is given.
+  const at = await spot(p, 1)
+  await p.mouse.move(at.x, at.y)
+  await p.mouse.down()
+  await p.mouse.move(700, 350, { steps: 5 })
+  await p.mouse.up()
+  await p.locator('#toast', { hasText: 'Même couleur' }).waitFor()
+  await still(p)
+  assert.equal(await p.locator('.hand-card').count(), 7)
+
+  const t = await open(375, 812, { hasTouch: true, isMobile: true }, '/?proto=club')
+  await still(t)
+  const cdp = await t.context().newCDPSession(t)
+  const touch = (type, x, y) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
+  const order = await ids(t)
+  const start = await spot(t, 1),
+    end = await spot(t, 4)
+  await touch('touchStart', start.x, start.y)
+  for (let i = 1; i <= 6; i++) await touch('touchMove', start.x + ((end.x - start.x) * i) / 6, start.y)
+  await touch('touchEnd')
+  assert.equal(
+    await t.locator('.hand-card[aria-pressed=true]').getAttribute('data-piece'),
+    String(order[4]),
+  )
+  assert.deepEqual(await ids(t), order)
+  await t.waitForTimeout(300)
+  const red = await spot(t, 0)
+  await touch('touchStart', red.x, red.y)
+  for (let i = 1; i <= 8; i++) await touch('touchMove', red.x + 12 * i, red.y - 50 * i)
+  await touch('touchEnd')
+  await t.locator(`.on-table[data-piece="${order[0]}"]`).waitFor()
+}
+
+// Opens a game, checks both sizes, then lets a simple player finish the round against the robots.
+async function game(key) {
+  const cfg = presets[key]
+  const p = await open(1440, 900, { reducedMotion: 'reduce', fast: true })
+  await p.evaluate(() => localStorage.setItem('motionNotice', '1'))
+  await p.locator('.tile.' + key).click()
+  const local = (await p.locator('dialog [data-action=try]').count()) > 0
+  if (local) await press(p, 'try')
+  else {
+    await submit(p)
+    await p.locator('.heading b').waitFor()
+    const need = required(cfg) || cfg.min
+    for (let i = 1; i < need; i++) {
+      const q = await open(800, 600)
+      await q.goto(p.url())
+      await submit(q)
+      await p.locator('.seat').nth(i).waitFor()
+    }
+    await press(p, 'start')
+  }
+  await p.locator('.scene .moves').waitFor()
+  for (const [width, height] of [
+    [375, 812],
+    [1440, 900],
+  ]) {
+    await p.setViewportSize({ width, height })
+    await p.waitForTimeout(120)
+    const issues = await p.evaluate(() => {
+      const out = []
+      const root = document.documentElement
+      if (root.scrollWidth > innerWidth || root.scrollHeight > innerHeight) out.push('défilement')
+      for (const el of document.querySelectorAll('.scene button, header button, .hand-card')) {
+        if (!el.offsetParent || getComputedStyle(el).visibility === 'hidden') continue
+        const b = el.getBoundingClientRect(),
+          name = el.dataset.action || el.dataset.piece || el.className
+        if (b.left < 0 || b.right > innerWidth || b.top < 0 || b.bottom > innerHeight + 4)
+          out.push('hors écran : ' + name)
+        if (el.tagName === 'BUTTON' && (b.width < 43.5 || b.height < 43.5))
+          out.push('trop petit : ' + name)
+        if (el.closest('.dock')) {
+          const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
+          if (!el.contains(top)) out.push('recouvert : ' + name)
+        }
+      }
+      return out
+    })
+    assert.deepEqual(issues, [], `${cfg.title} en ${width}×${height}`)
+  }
+  if (!local || !canBot(cfg) || cfg.min === 1) return
+  const done = await p.evaluate(async () => {
+    const pause = (ms) => new Promise((r) => requestAnimationFrame(() => setTimeout(r, ms)))
+    const all = (s) => [...document.querySelectorAll('.scene ' + s)]
+    const ready = () => all('.moves button.main:enabled')
+    const limit = performance.now() + 40000
+    let turn = 0
+    while (performance.now() < limit) {
+      await pause(5)
+      if (all('.moves [data-action=start]').length) return true
+      if (!all('.chair.self.playing').length) continue
+      turn++
+      const slice = all('.wheel:not([hidden]) .color-pick')
+      if (slice.length) {
+        slice[turn % slice.length].dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        continue
+      }
+      const enabled = all('.moves button:enabled')
+      const names = enabled.map((b) => b.dataset.action)
+      const discard = all('[data-action=discard]')[0]
+      if (discard) {
+        for (const c of all('.hand-card')) {
+          if (
+            !['R', 'Exc', '1', '21'].includes(c.dataset.value) &&
+            c.getAttribute('aria-pressed') !== 'true'
+          )
+            c.click()
+          if (!discard.isConnected || all('[data-action=discard]:enabled').length) break
+        }
+        all('[data-action=discard]')[0]?.click()
+        continue
+      }
+      if (names.includes('decline') && turn % 2) {
+        all('[data-action=decline]')[0].click()
+        continue
+      }
+      const needs = all('.moves button:disabled').length
+      let played = false
+      if (needs)
+        for (const c of all('.hand-card[aria-disabled=false]:not(.dim)')) {
+          c.click()
+          const fresh = all('.moves button:enabled').filter((b) => !names.includes(b.dataset.action))
+          if (fresh.length) {
+            fresh.at(-1).click()
+            played = true
+            break
+          }
+          if (c.getAttribute('aria-pressed') === 'true') c.click()
+        }
+      if (played) continue
+      const rest = all('.moves button:enabled').filter((b) => !/^(bet|collect)/.test(b.dataset.action))
+      ;(ready()[0] && turn % 3 ? ready()[0] : rest[turn % Math.max(1, rest.length)])?.click()
+    }
+    return document.querySelector('.scene .dock').innerText + ' · ' + turn + ' coups'
+  })
+  assert.equal(done, true, cfg.title + ' doit finir')
+}
+
+async function settings() {
+  const p = await open(1200, 800, { reducedMotion: 'reduce' }, '/?proto=club')
+  await p.locator('.hand-card').nth(6).waitFor()
+  assert.equal(await p.locator('html').getAttribute('data-motion'), 'reduced')
+  const place = () =>
+    p.evaluate(async () => {
+      const el = document.querySelector('.hand-card'),
+        seen = new Set()
+      for (let i = 0; i < 10; i++) {
+        await new Promise(requestAnimationFrame)
+        seen.add(el.style.transform)
+      }
+      return seen.size
+    })
+  await p.waitForTimeout(100)
+  assert.equal(await place(), 1)
+  await p.locator('.notice').waitFor()
+  await press(p, 'motion-full')
+  assert.equal(await p.locator('html').getAttribute('data-motion'), 'full')
+  assert.ok((await place()) > 3)
+  await p.reload()
+  await still(p)
+  assert.equal(await p.locator('.notice').count(), 0)
+  assert.equal(await p.locator('html').getAttribute('data-motion'), 'full')
+  await press(p, 'settings')
+  await p.locator('dialog input[name=movement][value=reduced]').check()
+  await p.locator('dialog input[value=pop]').check()
+  await submit(p)
+  await p.locator('.scene.pop').waitFor()
+  await p.waitForTimeout(60)
+  assert.equal(await place(), 1)
+  // Rules, workshop and the way out stay within reach on a phone.
+  await p.setViewportSize({ width: 320, height: 568 })
+  for (const action of ['book', 'work', 'stop', 'settings'])
+    assert.ok(await p.locator(`header [data-action=${action}]`).isVisible(), action)
+}
+
+const only = process.argv[2]
+const jobs = { persistence, gestures, settings }
+for (const key of Object.keys(presets)) jobs[key] = () => game(key)
+const queue = Object.entries(jobs).filter(([name]) => !only || only.split(',').includes(name))
+const failed = []
+try {
+  // A few pages at a time: enough to be quick without starving the animations.
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      while (queue.length) {
+        const [name, run] = queue.shift()
+        try {
+          await run()
+        } catch (e) {
+          failed.push(
+            name +
+              ' · ' +
+              e.message.split('\n').slice(0, 14).join('\n') +
+              '\n' +
+              e.stack
+                .split('\n')
+                .filter((l) => l.includes('test/table.js') || l.includes('test\\table.js'))
+                .slice(0, 2)
+                .join('\n'),
+          )
+        }
+      }
+    }),
+  )
+  assert.deepEqual(failed, [])
+  assert.deepEqual(errors, [])
+  console.log('OK : cartes persistantes, gestes, réglages et les 16 jeux.')
+} catch (e) {
+  console.error(failed.concat(errors).join('\n---\n'))
+  process.exitCode = 1
+} finally {
+  await browser.close()
+  server.kill()
+}

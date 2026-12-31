@@ -1,6 +1,6 @@
 import { library, predicates, sections, actionEvents, inputOf } from './library.js'
 import { presets } from './games.js'
-import { esc } from './table.js'
+import { esc } from './html.js'
 import { icon } from './art.js'
 
 const fresh = (list, prefix) => {

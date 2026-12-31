@@ -39,6 +39,30 @@ try {
     await p.locator('dialog input[name=theme][value="' + value + '"]').check()
     await submit(p)
   }
+  // Cards overlap: aim at the strip that shows, once nothing is flying any more.
+  const still = (p) =>
+    p.waitForFunction(() => !document.querySelector('.scene [data-flight]'), null, { polling: 50 })
+  const corner = async (p, i) => {
+    // Leave the hand first: neighbours of a hovered card step aside.
+    await p.mouse.move(4, 70)
+    await p.waitForTimeout(260)
+    return p
+      .locator('.hand-card')
+      .nth(i)
+      .evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        return {
+          x: box.x + box.width / 2 - el.offsetWidth / 2 + 9,
+          y: box.y + box.height / 2 - el.offsetHeight / 2 + 14,
+        }
+      })
+  }
+  const tap = async (p, i) => {
+    await still(p)
+    const { x, y } = await corner(p, i)
+    await p.mouse.click(x, y)
+  }
+  const usable = '.hand-card[aria-disabled=false]'
   const wait = (p, s) => p.locator(s).first().waitFor()
   const shot = (p, name) => p.screenshot({ path: '.test-output/' + name + '.png', fullPage: true })
   const fit = async (p) =>
@@ -72,25 +96,28 @@ try {
   await setTheme(b, 'ember')
   await wait(b, '.scene.ember')
   await wait(a, '.scene.club')
+  await still(b)
   assert.equal(await b.locator('.chair:not(.self) .backs i').count(), 9)
-  assert.equal(await b.locator('.chair:not(.self) .card').count(), 0)
-  assert.equal(await b.locator('.chair.self .badge').innerText(), '26')
+  assert.equal(await b.locator('.chair:not(.self) .mini-card').count(), 0)
+  assert.equal(await b.locator('.chair.self .badge').textContent(), '26')
   const state = frames.at(-1).room
   assert.equal(state.hand.length, 26)
   assert.equal(state.stock, 0)
   assert.ok(state.players.every((p) => !p.hand && !p.token && !p.ws))
-  assert.ok(await b.locator('.hand-card').first().isDisabled())
-  await a.locator('.hand-card').first().click()
+  assert.equal(await b.locator(usable).count(), 0)
+  await tap(a, 0)
   await action(a, 'play')
-  await wait(b, '.pile .card')
+  await wait(b, '.on-table')
   await shot(b, 'table-mobile')
   await fit(b)
   await action(b, 'pass')
-  await wait(a, '.pile span:not(.card)')
+  await wait(a, '.vacant')
   await b.reload()
   await wait(b, '.scene.ember')
   await wait(b, '.hand-card')
   assert.equal(await b.locator('.hand-card').count(), 26)
+  await a.locator('header [data-action=panel]').click()
+  await b.locator('header [data-action=panel]').click()
   await a.fill('#msg', 'Bonjour !')
   await a.press('#msg', 'Enter')
   await b.getByText('Bonjour !', { exact: false }).waitFor()
@@ -167,20 +194,22 @@ try {
   await action(c, 'start')
   await action(c, 'bid-0')
   await wait(c, '[data-action=discard]')
-  assert.equal(await c.locator('.hand-card').count(), 30)
+  await c.locator('.hand-card').nth(29).waitFor()
+  await still(c)
   const available = await c.locator('.hand-card').evaluateAll((cards) =>
     cards.map((el, i) => ({
       i,
-      rank: el.querySelector('b').textContent,
-      suit: el.querySelector('i').textContent,
+      rank: el.dataset.value,
+      suit: el.dataset.symbol,
     })),
   )
   for (const card of available.filter((c) => c.rank !== 'R' && !['★', '☾'].includes(c.suit)).slice(0, 6))
-    await c.locator('.hand-card').nth(card.i).click()
+    await tap(c, card.i)
   await action(c, 'discard')
   await wait(c, '[data-action=play]')
   assert.equal(await c.locator('.hand-card').count(), 24)
-  await c.locator('.hand-card').first().click()
+  await c.locator('header [data-action=panel]').click()
+  await tap(c, 0)
   await action(c, 'play')
   await c
     .locator('.feed')
@@ -222,7 +251,7 @@ try {
   await fit(d)
   await shot(d, 'prisme')
   await action(d, 'draw')
-  await guest.locator('.hand-card:enabled').first().waitFor()
+  await guest.locator(usable).first().waitFor()
   const builder = await page(1280, 860)
   await action(builder, 'new')
   await action(builder, 'pick-2')
@@ -278,9 +307,10 @@ try {
   assert.ok(table.trace.includes(saved.rules.at(-1).name))
   await builder.close()
   const dragCard = async (user, i, to) => {
-    const start = await user.locator('.hand-card').nth(i).boundingBox(),
+    await still(user)
+    const start = await corner(user, i),
       end = await to.boundingBox()
-    await user.mouse.move(start.x + start.width * 0.5, start.y + start.height * 0.5)
+    await user.mouse.move(start.x, start.y)
     await user.mouse.down()
     await user.mouse.move(end.x + end.width * 0.5, end.y + end.height * 0.5, { steps: 10 })
     await user.mouse.up()
@@ -288,22 +318,21 @@ try {
   const gestures = await page(1280, 900)
   await gestures.goto(url + '/?proto=club')
   await wait(gestures, '.hand-card')
-  await gestures.waitForTimeout(1100)
+  await still(gestures)
   const handIds = () =>
-    gestures.locator('.hand-card').evaluateAll((nodes) => nodes.map((el) => el.dataset.action))
+    gestures.locator('.hand-card').evaluateAll((nodes) => nodes.map((el) => el.dataset.piece))
   const original = await handIds()
   await dragCard(gestures, 0, gestures.locator('.hand-card').nth(4))
   const manual = await handIds()
   assert.equal(manual[4], original[0])
   assert.equal(await gestures.locator('.hand-card[aria-pressed=true]').count(), 0)
-  await gestures.waitForTimeout(350)
   await dragCard(gestures, 0, gestures.locator('.felt'))
   await wait(gestures, '[data-flight=return]')
   assert.deepEqual(await handIds(), manual)
   await dragCard(gestures, 4, gestures.locator('.felt'))
   await wait(gestures, '[data-flight=play]')
   assert.equal((await handIds()).length, 6)
-  assert.match(await gestures.locator('.pile .card').getAttribute('title'), /2 · Rouge/)
+  assert.match(await gestures.locator('.on-table').last().getAttribute('aria-label'), /2 · Rouge/)
   await action(gestures, 'restart')
   await action(gestures, 'draw')
   await wait(gestures, '[data-flight=draw]')
@@ -318,11 +347,11 @@ try {
   await action(gestures, 'fullscreen')
   await wait(gestures, 'body.full-table')
   await gestures.keyboard.press('Escape')
-  await wait(gestures, 'header')
+  await wait(gestures, '.table-bar')
   await gestures.close()
   const lab = await page(1280, 900)
   await lab.goto(url + '/?proto=club')
-  await lab.waitForTimeout(1050)
+  await still(lab)
   await shot(lab, 'tilt')
   await setTheme(lab, 'walnut')
   await shot(lab, 'walnut')
@@ -330,31 +359,25 @@ try {
   await lab.setViewportSize({ width: 390, height: 844 })
   await fit(lab)
   await shot(lab, 'walnut-mobile')
-  await lab.locator('.hand-card').nth(3).click()
+  await tap(lab, 3)
   assert.equal(
     await lab.locator('.scene').evaluate((el) => el.getAnimations({ subtree: true }).length),
     0,
   )
-  await lab.locator('.hand-card').nth(3).click()
+  await tap(lab, 3)
   await lab.emulateMedia({ reducedMotion: 'no-preference' })
   await lab.setViewportSize({ width: 1280, height: 900 })
   await setTheme(lab, 'club')
-  await lab.locator('.hand-card').first().click()
-  const held = await lab.locator('[aria-pressed=true].hand-card').getAttribute('data-action')
+  await tap(lab, 0)
+  const held = await lab.locator('[aria-pressed=true].hand-card').getAttribute('data-piece')
   await lab.locator('[data-action=sort-rank]').press('Enter')
-  assert.match(await lab.locator('.hand-card .card').first().getAttribute('title'), /Libre/)
+  assert.match(await lab.locator('.hand-card').first().getAttribute('aria-label'), /Libre/)
   await action(lab, 'sort-suit')
-  assert.deepEqual(await lab.locator('.hand-card b').allTextContents(), [
-    '',
-    '7',
-    '2',
-    '+2',
-    '7',
-    '9',
-    '',
-  ])
-  assert.equal(await lab.locator('.hand-card i').count(), 0)
-  assert.equal(await lab.locator('[aria-pressed=true].hand-card').getAttribute('data-action'), held)
+  assert.deepEqual(
+    await lab.locator('.hand-card').evaluateAll((nodes) => nodes.map((el) => el.dataset.value)),
+    ['Inversion', '7', '2', 'Pioche double', '7', '9', 'Libre'],
+  )
+  assert.equal(await lab.locator('[aria-pressed=true].hand-card').getAttribute('data-piece'), held)
   await action(lab, 'sort-suit')
   assert.equal(await lab.locator('.chair').count(), 4)
   assert.equal(await lab.locator('.chair.playing').getAttribute('data-seat'), '0')
@@ -365,17 +388,17 @@ try {
     await fit(lab)
   }
   await action(lab, 'play')
-  await lab.locator('.hand-card:enabled').first().waitFor()
+  await lab.locator(usable).first().waitFor()
   await action(lab, 'restart')
-  await lab.locator('.hand-card').nth(3).click()
+  await tap(lab, 3)
   await lab.getByText('Inverser le sens', { exact: true }).first().waitFor()
   await action(lab, 'play')
   await wait(lab, '.rotation.reverse')
   await wait(lab, '.impact')
   await action(lab, 'restart')
-  await lab.locator('.hand-card').last().click()
+  await tap(lab, 6)
   await action(lab, 'play')
-  await wait(lab, '.color-wheel')
+  await wait(lab, '.wheel')
   assert.deepEqual(await lab.locator('.color-pick').allTextContents(), [
     'Rouge',
     'Bleu',
@@ -410,7 +433,7 @@ try {
   await lab.fill('[name="rules.0.when.0.value"]', '4')
   await lab.selectOption('[name="rules.0.then.0.op"]', 'win')
   await cmd(lab, 'test')
-  await lab.locator('.hand-card').first().click()
+  await tap(lab, 0)
   await action(lab, 'play')
   await lab.getByText(/remporte la manche/).waitFor()
   await action(lab, 'work')
@@ -437,10 +460,10 @@ try {
   await fit(catalog)
   await catalog.locator('.tile.rami').click()
   await action(catalog, 'try')
-  await action(catalog, 'move-stock-0')
-  await catalog.locator('.hand-card').first().click()
+  await catalog.locator('.stock').click()
+  await tap(catalog, 0)
   await action(catalog, 'move-discard-0')
-  await wait(catalog, '.chair.playing:not(.self)')
+  await wait(catalog, '.chair.playing:not(.self) .portrait')
   await catalog.getByRole('button', { name: 'Accueil' }).click()
   await catalog.locator('.tile.bataille').click()
   await action(catalog, 'custom')
@@ -476,20 +499,22 @@ try {
     await friend.getByText('Mains visibles entre coéquipiers').waitFor()
     await fit(friend)
     await action(invites, 'start')
-    await wait(friend, '.mate-hand .card')
+    await friend.locator('.mates summary').click()
+    await wait(friend, '.mate-hand .mini-card')
     const snapshot = messages.at(-1).room
     assert.deepEqual(
       snapshot.players.map((p) => p.shared?.length),
       [undefined, undefined, undefined, 7],
     )
     assert.ok(snapshot.players.every((p) => !p.hand && !p.token && !p.ws))
-    assert.equal(await friend.locator('.mate-hand .card').count(), 7)
-    assert.equal(await invites.locator('.mate-hand .card').count(), 7)
+    assert.equal(await friend.locator('.mate-hand .mini-card').count(), 7)
+    assert.equal(await invites.locator('.mate-hand .mini-card').count(), 7)
     await fit(friend)
     await action(invites, 'draw')
-    await friend.locator('.hand-card:enabled').first().waitFor()
+    await friend.locator(usable).first().waitFor()
     await action(friend, 'draw')
     await invites.locator('.hand-card').nth(7).waitFor()
+    await invites.locator('header [data-action=panel]').click()
     await action(invites, 'fullscreen')
     await wait(invites, 'body.full-table')
     assert.equal(await invites.locator('aside').isVisible(), false)
@@ -516,22 +541,23 @@ try {
     return users
   }
   const [partner, ...peers] = await group('kems', 4)
-  const given = await partner.locator('.hand-card .card').first().getAttribute('data-piece')
-  const received = await partner.locator('.exchange .card').first().getAttribute('data-piece')
-  await partner.waitForTimeout(850)
+  await still(partner)
+  const given = await partner.locator('.hand-card').first().getAttribute('data-piece')
+  const received = await partner.locator('.on-table').first().getAttribute('data-piece')
   await dragCard(partner, 0, partner.locator('.swap-card').first())
-  await wait(partner, '.hand-card [data-piece="' + received + '"]')
-  await wait(peers[0], '.exchange [data-piece="' + given + '"]')
+  await wait(partner, '.hand-card[data-piece="' + received + '"]')
+  await wait(peers[0], '.on-table[data-piece="' + given + '"]')
   await fit(partner)
   await action(partner, 'move-signal-0')
   await wait(partner, '[data-action=start]')
   for (const user of [partner, ...peers]) await user.close()
   const [liar, judge] = await group('menteur', 2)
-  const played = await liar.locator('.hand-card .card').first().getAttribute('data-piece')
-  await liar.locator('.hand-card').first().click()
+  const played = await liar.locator('.hand-card').first().getAttribute('data-piece')
+  await tap(liar, 0)
   await action(liar, 'move-claim-0')
   await wait(judge, '.covered')
   assert.equal(await judge.locator('[data-piece="' + played + '"]').count(), 0)
+  await judge.locator('header [data-action=panel]').click()
   await action(judge, 'move-accuse-0')
   await judge
     .locator('.feed')
