@@ -1,3 +1,5 @@
+import { canBot } from './public/rules.js'
+import { callOptions } from './game.js'
 import { createServer } from 'node:http'
 import { randomInt, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -5,6 +7,14 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { check, clean, settings, deal, act, botMove } from './game.js'
 
 const files = {
+  '/library.js': ['public/library.js', 'text/javascript'],
+  '/workshop.js': ['public/workshop.js', 'text/javascript'],
+  '/formats.js': ['public/formats.js', 'text/javascript'],
+  '/engine.js': ['public/engine.js', 'text/javascript'],
+  '/rules.js': ['public/rules.js', 'text/javascript'],
+  '/studio.js': ['public/studio.js', 'text/javascript'],
+  '/studio.css': ['public/studio.css', 'text/css'],
+  '/table.js': ['public/table.js', 'text/javascript'],
   '/': ['public/index.html', 'text/html'],
   '/app.js': ['public/app.js', 'text/javascript'],
   '/games.js': ['public/games.js', 'text/javascript'],
@@ -17,6 +27,11 @@ const files = {
 }
 const http = createServer(async (req, res) => {
   const path = req.url.split('?')[0]
+  if (path === '/healthz') {
+    const revision = process.env.CARDMANIA_REVISION
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+    return res.end(JSON.stringify({ revision: /^[a-f0-9]{40}$/.test(revision) ? revision : 'local' }))
+  }
   if (!Object.hasOwn(files, path)) return res.writeHead(404).end()
   const [file, mime] = files[path]
   try {
@@ -34,7 +49,7 @@ const http = createServer(async (req, res) => {
   }
 })
 const rooms = new Map()
-const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 8192 })
+const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 65536 })
 const send = (ws, data) => {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data))
 }
@@ -42,6 +57,15 @@ function snapshot(r, me) {
   const { code, key, cfg, phase, turn, pile, pot, winner, discard, taker, dog, log, chat, revision } = r
   return {
     code,
+    board: r.board,
+    stage: r.stage,
+    direction: r.direction,
+    color: r.color,
+    result: r.result,
+    trace: r.trace,
+    bid: r.bid,
+    call: r.call,
+    calls: r.stage === 'call' && r.players[r.turn] === me ? callOptions(cfg, me.hand) : [],
     key,
     cfg,
     phase,
@@ -57,7 +81,7 @@ function snapshot(r, me) {
     log: log.slice(-12),
     stock: r.stock?.length,
     me: r.players.indexOf(me),
-    hand: me.hand,
+    hand: r.board?.blind ? [] : me.hand,
     players: r.players.map((p) => ({
       name: p.name,
       avatar: p.avatar,
@@ -67,6 +91,8 @@ function snapshot(r, me) {
       count: p.hand?.length,
       tricks: p.tricks,
       tokens: p.tokens,
+      points: p.points,
+      place: p.place,
     })),
   }
 }
@@ -78,12 +104,7 @@ function update(r) {
   }
   r.log = r.log.slice(-30)
   for (const p of r.players) if (p.ws) send(p.ws, { room: snapshot(r, p) })
-  if (
-    r.phase === 'playing' &&
-    r.players[r.turn]?.bot &&
-    !r.discard &&
-    !(r.cfg.mode === 'tarot' && r.pile.length === r.players.length)
-  ) {
+  if (r.phase === 'playing' && r.players[r.turn]?.bot) {
     r.timer = setTimeout(() => {
       try {
         botMove(r)
@@ -107,7 +128,18 @@ function leave(r, p) {
   update(r)
 }
 function lobby(r) {
-  Object.assign(r, { phase: 'lobby', pile: [], turn: 0, log: [], stock: [], winner: null })
+  Object.assign(r, {
+    phase: 'lobby',
+    board: null,
+    hidden: [],
+    stage: null,
+    trace: [],
+    pile: [],
+    turn: 0,
+    log: [],
+    stock: [],
+    winner: null,
+  })
   for (const p of r.players) p.hand = []
 }
 function newCode() {
@@ -202,12 +234,12 @@ wss.on('connection', (ws, req) => {
             if (op === 'config') {
               const cfg = settings(m.key, m.cfg)
               check(
-                r.players.length <= cfg.max && !(cfg.mode === 'free' && r.players.some((q) => q.bot)),
+                r.players.length <= cfg.max && !(!canBot(cfg) && r.players.some((q) => q.bot)),
                 'Retire des joueurs ou les robots avant de changer de jeu.',
               )
               Object.assign(r, { key: m.key, cfg })
             } else if (op === 'bot') {
-              check(r.cfg.mode !== 'free' && r.players.length < r.cfg.max)
+              check(canBot(r.cfg) && r.players.length < r.cfg.max)
               const names = ['Pico', 'Mochi', 'Nova', 'Kiwi', 'Cosmo', 'Milo', 'Zig']
               const name = names.find((n) => !r.players.some((q) => q.bot && q.name === n))
               r.players.push({ name, avatar: r.players.length % 6, bot: true, hand: [] })

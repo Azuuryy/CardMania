@@ -117,7 +117,7 @@ const moon = card(
 const prism = (color, n) =>
   card(
     color,
-    `<ellipse rx="65" ry="91" fill="${white}" transform="rotate(25)"/><text y="38" font-weight="1000" font-size="112" text-anchor="middle" fill="${color}" stroke="${ink}" stroke-width="4">${n}</text>`,
+    `${path('M0-94L67-25L56 52L0 94L-56 52L-67-25Z', white, ink, 3)}<text y="38" font-weight="1000" font-size="112" text-anchor="middle" fill="${color}" stroke="${ink}" stroke-width="4">${n}</text>`,
     g(0, -3, 0, 0.25, path(star, white)),
   )
 const die =
@@ -129,7 +129,72 @@ const die =
   circle(-23, 22, 8, ink) +
   circle(22, -24, 8, ink)
 export function tile(key) {
+  const fan = (a, b, c) => g(77, 127, -23, 0.56, a) + g(193, 124, 23, 0.56, c) + g(137, 103, 0, 0.62, b)
+  const pip = (n, bg = white, shape = heart, c = red) =>
+    card(bg, g(0, 6, 0, 0.97, path(shape, c, ink, 3)), mark(n, shape, c))
   const designs = {
+    belote:
+      g(95, 105, -17, 0.64, pip('9', white, heart, red)) +
+      g(178, 106, 17, 0.66, pip('V', lilac, spade, ink)) +
+      g(144, 51, 5, 0.65, crown()),
+    bataille:
+      g(80, 115, -26, 0.6, king) +
+      g(190, 115, 26, 0.6, ace) +
+      g(135, 85, 11, 0.83, path('M4-75L-44 10H-6L-16 69L48-14H8L32-75Z', yellow, ink, 5)),
+    pouilleux:
+      g(94, 117, -16, 0.6, pip('D')) +
+      g(188, 117, 16, 0.6, pip('D', white, spade, ink)) +
+      g(139, 95, -3, 0.65, jack),
+    huit: g(95, 114, -21, 0.64, ace) + g(173, 99, 15, 0.7, prism('#fc7859', 8)),
+    rami: fan(pip(5), pip(6), pip(7)),
+    canasta:
+      fan(pip('R', yellow, spade, ink), pip('R', white), pip('R', mint, spade, ink)) +
+      g(133, 65, -5, 0.68, crown()),
+    poker:
+      g(114, 105, -21, 0.6, ace) +
+      g(180, 103, 16, 0.6, pip('A')) +
+      g(64, 112, -8, 0.85, chip(red, star)) +
+      g(136, 114, 10, 0.89, chip(yellow, spade)),
+    blackjack:
+      g(100, 111, -17, 0.66, pip('10')) +
+      g(184, 103, 12, 0.66, ace) +
+      g(85, 112, 0, 0.74, chip(mint, spade)),
+    menteur:
+      g(91, 122, -17, 0.65, moon) +
+      g(
+        177,
+        102,
+        16,
+        0.69,
+        card(
+          '#fc7564',
+          circle(0, 0, 45, yellow, ink, 4) + g(0, 0, 0, 1.35, face(ink)) + line('M-8 9L46 9', ink, 5),
+        ),
+      ),
+    kems:
+      fan(pip(4, lilac, spade, ink), pip(4), pip(4, yellow, spade, ink)) +
+      g(173, 108, 13, 0.57, pip(4, mint)),
+    speed:
+      line('M34 79H96M52 56H110M51 104H87', ink, 6) +
+      g(143, 102, 19, 0.68, prism('#4eb8fe', 5)) +
+      g(199, 99, 10, 0.7, path('M4-75L-44 10H-6L-16 69L48-14H8L32-75Z', yellow, ink, 5)),
+    risque:
+      g(88, 121, -22, 0.58, sun) +
+      g(
+        168,
+        99,
+        17,
+        0.64,
+        card(
+          white,
+          circle(0, 5, 50, yellow, ink, 5) +
+            circle(-17, -1, 6, ink) +
+            circle(17, -1, 6, ink) +
+            path('M-12 15H12L0 29Z', '#ff7038', ink) +
+            path('M-21-40Q-35-81-7-61Q0-90 9-61Q32-78 22-40Z', red, ink, 4),
+        ),
+      ),
+
     president: g(92, 125, -21, 0.64, king) + g(187, 121, 15, 0.65, ace) + g(132, 61, -10, 0.93, crown()),
     tarot: g(98, 100, -15, 0.65, moon) + g(181, 110, 15, 0.65, sun) + sparkle(223, 16, 0.5, ink),
     prisme:
@@ -156,6 +221,7 @@ export const colors = ['#ffda47', '#bba4ff', '#ff8276', '#69dfbe', '#80bfff', '#
 export const avatar = (i) =>
   svg('0 0 44 44', circle(22, 22, 22, colors[i]) + g(22, 23, i % 2 ? 7 : -7, 0.72, face(ink)))
 const icons = {
+  gear: 'M10 2h4l.6 2.4 2 .9 2.2-1.1 2.7 3.2-1.6 2 .4 2.1 2.1 1.3-1.1 4-2.6.1-1.5 1.6.1 2.5-3.8 1.4-1.5-2-2.2-.3-1.9 1.5L4.6 19l.8-2.3-1-2L2 14v-4l2.4-.7 1-2-.8-2.3L8 2.5l1.8 1.4ZM15.6 12a3.6 3.6 0 1 1-7.2 0 3.6 3.6 0 1 1 7.2 0',
   plus: 'M12 5V19M5 12H19',
   enter: 'M14 4H20V20H14M3 12H15M10 7L15 12L10 17',
   down: 'M6 9L12 15L18 9',

@@ -924,9 +924,6 @@ aside {
   .brand {
     font-size: 20px;
   }
-  .end .tool[data-action='sound'] {
-    display: none;
-  }
   nav button.active {
     display: none;
   }
@@ -1003,9 +1000,6 @@ aside {
 @media (max-width: 520px) {
   header .wrap {
     gap: 9px;
-  }
-  .end .tool[data-action='sound'] {
-    display: flex;
   }
   .end {
     gap: 0;

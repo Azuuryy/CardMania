@@ -1,5 +1,15 @@
 import { logo, icon, hero, tile, avatar, colors } from './art.js'
-import { presets, items, allowed, effects } from './games.js'
+import { presets, items, upgrade, blank } from './games.js'
+import { canBot } from './rules.js'
+import { studio } from './studio.js'
+import { table, immersive, seat, ruleBook, toggleCard, sandbox, styles } from './table.js'
+let style = localStorage.getItem('tableTheme') || 'club',
+  practice = null,
+  robotTimer = null,
+  returnEditor = null
+if (!Object.hasOwn(styles, style)) style = 'club'
+const params = new URLSearchParams(location.search)
+const prototype = params.get('proto')
 
 const $ = (s) => document.querySelector(s)
 const modal = $('dialog')
@@ -13,7 +23,7 @@ const read = (key, fallback) => JSON.parse(localStorage.getItem(key) || 'null') 
 const save = (key, v) => localStorage.setItem(key, JSON.stringify(v))
 let profile = read('profile', { name: 'Joueur' + Math.floor(100 + Math.random() * 900), avatar: 1 })
 let sound = read('sound', true),
-  library = read('games', []),
+  library = read('games', []).map(({ key, cfg }) => ({ key, cfg: upgrade(key, cfg) })),
   saved = false
 let room = null,
   ws,
@@ -23,7 +33,7 @@ let room = null,
   ctx,
   draft = '',
   pending = false
-const invite = new URLSearchParams(location.search).get('salon')
+const invite = params.get('salon')
 const fields = (f) => Object.fromEntries(new FormData(f))
 const btn = (action, label, cls = '', attrs = '') =>
   `<button type="button" class="${cls}" data-action="${action}" ${attrs}>${label}</button>`
@@ -67,15 +77,58 @@ function show(title, html, form, wide = false) {
   modal.scrollTop = 0
   modal.querySelector('[autofocus]')?.focus()
 }
+const settingsButton = () =>
+  btn(
+    'settings',
+    icon('gear') + '<span>Paramètres</span>',
+    'preferences-button',
+    'aria-label="Paramètres" title="Paramètres"',
+  )
+function preferences() {
+  show(
+    'Paramètres',
+    `<form class="preferences">
+    <fieldset><legend>Style de table</legend>
+     <small>Ce choix s’applique uniquement à ton écran.</small>
+     <div class="theme-options">${Object.entries(styles)
+       .map(
+         ([v, label]) => `
+       <label class="theme-option">
+        <input type="radio" name="theme" value="${v}" ${style === v ? 'checked' : ''}>
+        <span aria-hidden="true" class="sample sample-${v}"><i>♠</i><i>♥</i></span>
+        <span class="theme-name">${label}${icon('check')}</span>
+       </label>`,
+       )
+       .join('')}</div>
+    </fieldset>
+    <label class="audio-pref">${icon('sound')} Effets sonores<input type="checkbox" name="audio" ${sound ? 'checked' : ''}></label>
+    ${submit('Appliquer')}
+   </form>`,
+    ({ theme, audio }) => {
+      if (!Object.hasOwn(styles, theme)) return
+      const changed = style !== theme
+      style = theme
+      sound = !!audio
+      save('sound', sound)
+      localStorage.setItem('tableTheme', style)
+      if (practice?.fixture) history.replaceState(null, '', '/?proto=' + style)
+      modal.close()
+      if (changed && practice) renderPractice()
+      else if (changed && room && room.phase !== 'lobby') renderRoom()
+      $('header [data-action=settings]')?.focus({ preventScroll: true })
+    },
+  )
+}
 function header() {
   $('header').innerHTML = `<div class="wrap row">
     ${btn(room ? 'exit' : 'home', logo + 'CardMania', 'brand')}
-    ${room ? '' : `<nav>${btn('home', 'Jouer', saved ? '' : 'active')}${btn('saved', 'Mes jeux', saved ? 'active' : '')}</nav>`}
-    <div class="end">${tool('sound', sound ? 'sound' : 'mute', sound ? 'Couper le son' : 'Activer le son')}${tool('help', 'help', 'Aide')}
+    ${room ? '' : `<nav>${btn('home', 'Jouer', saved ? '' : 'active')}${btn('saved', 'Mes jeux', saved ? 'active' : '')}${btn('compare', 'Essayer une table', 'compare')}</nav>`}
+    <div class="end">${settingsButton()}${tool('help', 'help', 'Aide')}
     ${room ? btn('exit', icon('back') + 'Quitter', 'soft') : btn('profile', avatar(profile.avatar) + '<span>' + esc(profile.name) + '</span>' + icon('down'), 'profile')}</div>
   </div>`
 }
-const meta = (cfg) => `${icon('users')} ${cfg.min}–${cfg.max} joueurs`
+const meta = (cfg) =>
+  `${icon('users')} ${cfg.min === cfg.max ? cfg.min : cfg.min + '–' + cfg.max} joueurs`
 const games = () => (saved ? library : Object.entries(presets).map(([key, cfg]) => ({ key, cfg })))
 function home() {
   header()
@@ -91,7 +144,8 @@ function home() {
     </section>`
     }
     <section class="catalog"><div class="row"><h2>${saved ? 'Mes jeux' : 'Choisir un jeu'}</h2>
-      ${btn('new', icon('plus') + 'Créer un jeu', 'soft')}</div>
+      <div class="actions">${btn('compare', 'Essayer', 'mobile-proto soft')}${btn('new', icon('plus') + 'Créer un jeu', 'soft')}</div></div>
+      ${saved ? '' : '<div class="filters" aria-label="Filtrer les jeux">' + ['Tous', 'À deux', 'Avec robots', 'Sans robots', 'Jetons'].map((name, i) => btn('filter-' + i, name, '', 'aria-pressed="' + (i === 0) + '"')).join('') + '</div>'}
       <div class="tiles">${games()
         .map(
           ({ key, cfg }, i) => `<div class="entry">
@@ -106,6 +160,7 @@ function choose(edit) {
   const options = Object.keys(presets)
     .map((key) => ({ key, cfg: presets[key] }))
     .concat(edit ? [] : library)
+  if (edit) options.splice(4, 0, { key: 'libre', cfg: blank })
   show(
     edit ? 'Choisir un modèle' : 'Créer un salon',
     `<p>${edit ? 'Adapte les cartes et les règles, puis enregistre ta variante.' : 'Quel jeu veux-tu proposer à tes amis ?'}</p><div class="stack">` +
@@ -124,7 +179,7 @@ function choose(edit) {
     (el, i) =>
       (el.onclick = () => {
         const { key, cfg } = options[i]
-        if (edit) editor(key, { ...cfg, title: 'Mon ' + cfg.title })
+        if (edit) editor(key, { ...cfg, title: cfg === blank ? 'Nouveau jeu' : 'Mon ' + cfg.title })
         else create(key, cfg)
       }),
   )
@@ -139,12 +194,18 @@ function create(key, cfg) {
     esc(cfg.title),
     `<form><div class="banner ${key}">${tile(key)}</div>
     <div class="row"><small>${meta(cfg)}</small>${btn('custom', icon('settings') + 'Règles', 'soft')}</div>
-    <p>${esc(cfg.notes)}</p>${nameInput()}${submit(icon('plus') + 'Créer le salon')}</form>`,
+    <p>${esc(cfg.notes)}</p><small>${canBot(cfg) ? 'Arbitrage automatique · robots disponibles' : cfg.phases?.length ? 'Arbitrage automatique · entre amis uniquement' : 'Arbitrage entre joueurs'}</small>${nameInput()}${submit(icon('plus') + 'Créer le salon')}${canBot(cfg) ? btn('try', icon('play') + 'Essayer avec des robots', 'outline') : ''}</form>`,
     ({ name }) => {
       updateProfile(name)
       send({ op: 'create', key, cfg, ...profile })
     },
   )
+  const trial = modal.querySelector('[data-action=try]')
+  if (trial)
+    trial.onclick = () => {
+      returnEditor = null
+      beginPractice(key, cfg, false)
+    }
   modal.querySelector('[data-action=custom]').onclick = () => editor(key, cfg, 'create')
 }
 function join(code = '') {
@@ -158,121 +219,97 @@ function join(code = '') {
     },
   )
 }
-function effectOptions(cfg, values) {
-  return Object.entries(effects)
-    .map(
-      ([field, label]) =>
-        `<label class="effect">${label}<select name="${field}"><option value="">Aucun</option>${values.map((v) => `<option value="${esc(v)}" ${cfg[field] === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>`,
-    )
-    .join('')
-}
 function editor(key, cfg, target = 'save', index = -1) {
-  const text = (label, name, max) =>
-    `<label>${label}<input required maxlength="${max}" name="${name}" value="${esc(cfg[name])}"></label>`
-  const num = (label, name, min, max) =>
-    `<label>${label}<input type="number" name="${name}" min="${min}" max="${max}" required value="${cfg[name]}"></label>`
-  const toggle = (label, name) =>
-    `<label class="toggle"><input type="checkbox" name="${name}" ${cfg[name] ? 'checked' : ''}>${label}</label>`
-  show(
-    'Règles du jeu',
-    `<form>
-    ${text('Nom du jeu', 'title', 32)}
-    <div class="row"><strong>Modèle · ${presets[key].title}</strong><small>${meta(cfg)}</small></div>
-    ${
-      cfg.mode === 'tarot'
-        ? '<p>78 cartes · Chien de 6 cartes à 3 ou 4 joueurs, de 3 à 5 joueurs. Enchères et points libres.</p>'
-        : text('Valeurs, de la plus faible à la plus forte', 'ranks', 180) +
-          text('Familles ou symboles', 'suits', 50) +
-          '<small>Sépare les éléments par des espaces. 24 valeurs et 6 familles maximum, 4 caractères par élément.</small><div class="samples"></div>'
-    }
-    <div class="pair">${cfg.hand ? num('Cartes par joueur', 'hand', 1, 30) : ''}${num('Jetons par joueur', 'tokens', 0, 9999)}</div>
-    ${cfg.mode === 'climb' ? toggle('Autoriser les paires et les groupes', 'groups') + toggle('Autoriser une valeur identique', 'equal') : ''}
-    ${cfg.mode === 'free' ? toggle('Jouer à tour de rôle', 'turns') : ''}
-    ${
-      cfg.mode === 'match'
-        ? `<label>Défausse autorisée<select name="match">${Object.entries({
-            either: 'Même couleur ou valeur',
-            suit: 'Même couleur',
-            rank: 'Même valeur',
-          })
-            .map(([v, t]) => `<option value="${v}" ${cfg.match === v ? 'selected' : ''}>${t}</option>`)
-            .join('')}</select></label>`
-        : ''
-    }
-    ${cfg.mode === 'match' ? '<strong>Effets des cartes jouées</strong><div id="effects">' + effectOptions(cfg, items(cfg.ranks)) + '</div>' : ''}
-    <label>Consignes à lire entre joueurs<textarea name="notes" required maxlength="900" rows="4">${esc(cfg.notes)}</textarea></label>
-    <small>Le moteur applique les paramètres ci-dessus. Les consignes écrites restent à l’appréciation des joueurs.</small>
-    ${submit(target === 'save' ? 'Enregistrer dans mes jeux' : target === 'room' ? 'Appliquer au salon' : 'Continuer')}
-    </form>`,
-    (data, f) => {
-      const next = { ...cfg, ...data, tokens: +data.tokens, hand: +(data.hand || 0) }
-      for (const box of f.querySelectorAll('[type=checkbox]')) next[box.name] = box.checked
-      if (!next.title.trim() || !next.notes.trim()) return toast('Renseigne un titre et des consignes.')
-      for (const name of ['ranks', 'suits']) {
-        const list = items(next[name])
-        if (
-          !list.length ||
-          new Set(list).size !== list.length ||
-          list.length > (name === 'ranks' ? 24 : 6) ||
-          list.some((s) => [...s].length > 4)
-        )
-          return toast('Vérifie les symboles, leur longueur et les doublons.')
-      }
-      if (key === 'prisme') {
-        const used = Object.keys(effects)
-          .map((field) => next[field])
-          .filter(Boolean)
-        if (new Set(used).size !== used.length)
-          return toast('Choisis une valeur différente pour chaque effet.')
-      }
-      const size = items(next.ranks).length * items(next.suits).length
-      if (size < Math.max(1, next.hand) * next.min + Number(key === 'prisme'))
-        return toast('Paquet trop petit pour ce jeu.')
-      if (target === 'create') return create(key, next)
-      if (target === 'room') return send({ op: 'config', key, cfg: next })
-      if (index >= 0) library[index] = { key, cfg: next }
-      else library.push({ key, cfg: next })
-      save('games', library)
-      saved = true
-      modal.close()
+  const commit = (next) => {
+    if (target === 'create') {
+      clearTimeout(robotTimer)
+      practice = null
+      selected = []
       home()
-    },
-    true,
-  )
-  if ($('.samples')) {
-    const preview = (event) => {
-      const f = fields(modal.querySelector('form')),
-        ranks = items(f.ranks),
-        suits = items(f.suits)
-      if (event?.target.name === 'ranks' && $('#effects'))
-        $('#effects').innerHTML = effectOptions(f, ranks.slice(0, 24))
-      $('.samples').innerHTML =
-        suits
-          .slice(0, 6)
-          .map((symbol, suit) => card({ symbol, suit, value: ranks[0] || '?' }, cfg))
-          .join('') +
-        '<small>' +
-        ranks.length * suits.length +
-        ' cartes</small>'
+      return create(key, next)
     }
-    modal.querySelector('form').oninput = preview
-    preview()
+    if (target === 'room') return send({ op: 'config', key, cfg: next })
+    if (index >= 0) library[index] = { key, cfg: next }
+    else library.push({ key, cfg: next })
+    save('games', library)
+    saved = true
+    modal.close()
+    practice = null
+    clearTimeout(robotTimer)
+    history.replaceState(null, '', '/')
+    home()
   }
-}
-function card(c, cfg) {
-  const paint =
-    cfg.mode === 'match'
-      ? ['#ff655d', '#67baff', '#ffd344', '#59dbab', '#bf91ff', '#ffa1ce'][c.suit]
-      : 'var(--paper)'
-  const color = cfg.mode === 'match' ? '#17151f' : ['♥', '♦'].includes(c.symbol) ? '#d42639' : '#161423'
-  const effect =
-    cfg.mode === 'match' ? Object.keys(effects).find((field) => cfg[field] === c.value) : null
-  const badge = effect
-    ? `<small title="${effects[effect]}">${{ draw: '+2', skip: '⊘', reverse: '⇄' }[effect]}</small>`
-    : ''
-  return `<span class="card" style="--paint:${paint};--color:${color}"><b class="${c.value.length > 2 ? 'long' : ''}">${esc(c.value)}</b><i class="${c.symbol.length > 1 ? 'long' : ''}">${esc(c.symbol)}</i>${badge}</span>`
+  const test = room
+    ? null
+    : (next) => {
+        returnEditor = () => editor(key, next, target, index)
+        beginPractice(key, next, false)
+      }
+  studio(modal, cfg, {
+    commit,
+    test,
+    toast,
+    label: target === 'save' ? 'Enregistrer' : target === 'room' ? 'Appliquer' : 'Continuer',
+  })
 }
 
+function beginPractice(key = 'prisme', cfg = presets.prisme, fixture = true) {
+  clearTimeout(robotTimer)
+  if (fixture) returnEditor = null
+  try {
+    practice = sandbox(cfg, key, fixture)
+  } catch (e) {
+    return toast(e.message)
+  }
+  practice.fixture = fixture
+  modal.close()
+  selected = []
+  if (fixture) history.replaceState(null, '', '/?proto=' + style)
+  renderPractice()
+}
+function renderPractice() {
+  const previous = rememberTable()
+  clearTimeout(robotTimer)
+  const view = practice.view(),
+    { cfg, players, me, turn, phase } = view
+  $('header').innerHTML =
+    '<div class="wrap row">' +
+    btn('stop', logo + 'CardMania', 'brand', 'aria-label="CardMania"') +
+    '<div class="end">' +
+    settingsButton() +
+    btn('book', icon('help') + 'Règles', 'soft', 'aria-label="Règles"') +
+    btn('work', icon('edit') + 'Atelier', 'soft') +
+    btn('stop', icon('back') + 'Accueil', 'soft') +
+    '</div></div>'
+  $('main').innerHTML = `<div class="wrap room demo">
+    <div class="row heading"><div><small>PARTIE LOCALE</small><h2>${esc(cfg.title)}</h2></div>
+    ${btn('restart', practice.fixture ? 'Réinitialiser' : 'Redistribuer', 'outline')}</div>
+    <section class="surface scene ${style}">
+    ${immersive(style) ? '' : '<div class="seats">' + players.map((p, i) => seat(p, i, me, turn, cfg)).join('') + '</div>'}
+    <div id="play">${table(view, selected, style)}</div></section>
+    <div class="row demolog"><span>${esc(view.log.at(-1))}</span></div></div>`
+  animateMoves(previous)
+  if (phase === 'playing' && turn !== 0 && cfg.turns) {
+    robotTimer = setTimeout(() => {
+      if (!practice) return
+      try {
+        practice.robot()
+        renderPractice()
+      } catch (e) {
+        toast(e.message)
+      }
+    }, 740)
+  }
+}
+function practiceMove(move) {
+  try {
+    practice.move(move)
+    selected = []
+    renderPractice()
+  } catch (e) {
+    toast(e.message)
+  }
+}
 function connect() {
   clearTimeout(reconnect)
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws')
@@ -305,6 +342,11 @@ function connect() {
     }
     if (data.room) {
       const next = data.room
+      if (practice) {
+        clearTimeout(robotTimer)
+        practice = null
+        returnEditor = null
+      }
       if (!room || room.phase !== next.phase || (pending && room.revision !== next.revision)) {
         modal.close()
         pending = false
@@ -314,7 +356,11 @@ function connect() {
       if (!room) history.replaceState(null, '', '/?salon=' + next.code)
       const same = room?.revision === next.revision
       room = next
-      if (!same) selected = []
+      if (!same)
+        selected =
+          !next.cfg.turns && next.cfg.phases?.length && next.phase === 'playing'
+            ? selected.filter((id) => next.hand.some((c) => c.id === id))
+            : []
       header()
       renderRoom()
     }
@@ -326,34 +372,38 @@ function send(msg) {
   if (msg.op === 'config') pending = true
   ws.send(JSON.stringify({ ...msg, revision: room?.revision }))
 }
-const act = (action, extra = {}) => send({ op: 'act', action, ...extra })
+const act = (action, extra = {}) =>
+  practice ? practiceMove({ action, ...extra }) : send({ op: 'act', action, ...extra })
 const isHost = () => room.players[room.me].host
 function renderRoom() {
+  const previous = rememberTable()
   const { cfg, players, me, code, phase, key, log, chat, turn } = room
   const host = isHost(),
     waiting = phase === 'lobby'
   const focus = document.activeElement?.id === 'msg'
   const seats = players
-    .map(
-      (p, i) => `<div class="seat ${!waiting && cfg.turns && turn === i ? 'current' : ''}">
+    .map((p, i) =>
+      !waiting
+        ? seat(p, i, me, turn, cfg)
+        : `<div class="seat ${!waiting && cfg.turns && turn === i ? 'current' : ''}">
     ${avatar(p.avatar)}<div><strong>${esc(p.name)}${i === me ? ' (toi)' : ''}</strong>
-    <small>${!p.online ? 'Hors ligne' : waiting ? (p.host ? 'Hôte' : p.bot ? 'Robot' : 'Invité') : p.count + (p.count > 1 ? ' cartes' : ' carte') + (['tarot', 'free'].includes(cfg.mode) ? ' · ' + p.tricks + (p.tricks > 1 ? ' plis' : ' pli') : '') + (cfg.tokens ? ' · ' + p.tokens + ' jetons' : '')}</small></div>
+    <small>${!p.online ? 'Hors ligne' : p.host ? 'Hôte' : p.bot ? 'Robot' : 'Invité'}</small></div>
     ${waiting && p.bot && host ? tool('remove-' + i, 'close', 'Retirer le robot') : ''}</div>`,
     )
     .join('')
   $('main').innerHTML = `<div class="wrap room">
     <div class="row heading"><h2>${esc(cfg.title)}</h2><div class="actions">${btn('copy', 'Salon <b>' + code + '</b>' + icon('copy'), 'soft')}
       ${btn('rules', icon('settings') + 'Règles', 'outline')}</div></div>
-    <div class="board"><section class="surface">
+    <div class="board"><section class="surface ${waiting ? '' : 'scene ' + style}">
     ${
       waiting
         ? `<div class="banner ${key}">${tile(key)}</div>
       <div class="row"><h3>Joueurs · ${players.length}/${cfg.max}</h3>
-      ${host && key !== 'libre' && players.length < cfg.max ? btn('bot', icon('plus') + 'Robot', 'soft') : ''}</div>
+      ${host && canBot(cfg) && players.length < cfg.max ? btn('bot', icon('plus') + 'Robot', 'soft') : ''}</div>
       <div class="seats">${seats}</div>
       <p>${players.length < cfg.min ? 'Il faut au moins ' + cfg.min + ' joueurs pour commencer.' : host ? 'Tout le monde est là ?' : 'En attente du lancement par l’hôte.'}</p>
       <div class="actions">${host ? btn('start', icon('play') + 'Lancer la partie', 'primary', players.length < cfg.min || players.some((p) => !p.online) ? 'disabled' : '') : ''}${btn('copy', icon('copy') + 'Inviter par lien', 'outline')}</div>`
-        : `<div class="seats">${seats}</div><div id="play"></div>`
+        : `${immersive(style) ? '' : '<div class="seats">' + seats + '</div>'}<div id="play"></div>`
     }
     </section>
     <aside><h3>Activité</h3><div class="feed" aria-live="polite">${
@@ -366,7 +416,10 @@ function renderRoom() {
       <form id="chat"><input id="msg" aria-label="Message" maxlength="180" required placeholder="Écrire un message…" autocomplete="off" value="${esc(draft)}"><button class="tool send" aria-label="Envoyer le message">${icon('send')}</button></form>
       ${host && !waiting ? btn('reset', 'Retour au salon', 'soft') : ''}
     </aside></div></div>`
-  if (!waiting) displayPlay()
+  if (!waiting) {
+    displayPlay()
+    animateMoves(previous)
+  }
   $('.chat').scrollTop = $('.chat').scrollHeight
   $('#msg').oninput = (e) => {
     draft = e.target.value
@@ -382,56 +435,7 @@ function renderRoom() {
   if (focus) $('#msg').focus({ preventScroll: true })
 }
 function displayPlay() {
-  const { cfg, pile, hand, phase, players, me, turn, discard, taker, stock, dog, winner, pot } = room
-  const mine = !cfg.turns || turn === me,
-    tarot = cfg.mode === 'tarot',
-    free = cfg.mode === 'free'
-  const finished = phase === 'finished',
-    full = tarot && pile.length === players.length
-  const play = mine && !full && (!discard || taker === me)
-  const valid = discard
-    ? selected.length === discard
-    : allowed(
-        cfg,
-        pile,
-        hand.filter((c) => selected.includes(c.id)),
-      )
-  const status = finished
-    ? winner
-      ? esc(winner) + ' remporte la manche !'
-      : 'Manche terminée'
-    : discard
-      ? me === taker
-        ? 'Écarte ' + discard + ' cartes'
-        : 'Écart en cours…'
-      : full
-        ? 'Le gagnant peut ramasser le pli'
-        : !cfg.turns
-          ? 'Jeu libre'
-          : mine
-            ? 'À toi de jouer'
-            : 'Au tour de ' + esc(players[turn].name)
-  $('#play').innerHTML = `<div class="felt">
-    <h3 aria-live="polite">${status}</h3>
-    <div class="pile">${pile.map((c) => card(c, cfg)).join('') || '<span>Table vide</span>'}</div>
-    ${cfg.tokens ? `<div class="actions">Pot · ${pot} ${!finished ? btn('bet', 'Miser', 'soft', !players[me].tokens ? 'disabled' : '') + btn('collect', 'Encaisser', 'soft', !pot ? 'disabled' : '') : ''}</div>` : ''}
-    </div>
-    ${
-      finished
-        ? isHost()
-          ? btn('start', 'Rejouer', 'primary')
-          : '<p>En attente de l’hôte.</p>'
-        : `
-    <div class="actions moves">
-      ${!full && (!discard || me === taker) ? btn(discard ? 'discard' : 'play', discard ? 'Écarter' : 'Jouer' + (selected.length ? ' (' + selected.length + ')' : ''), 'primary', play && valid ? '' : 'disabled') : ''}
-      ${free || cfg.mode === 'match' ? btn('draw', 'Piocher (' + stock + ')', 'outline', mine && (!free || stock) ? '' : 'disabled') : ''}
-      ${cfg.mode === 'climb' || (free && cfg.turns) ? btn('pass', 'Passer', 'outline', mine && (free || pile.length) ? '' : 'disabled') : ''}
-      ${dog ? btn('dog', 'Prendre le chien (' + dog + ')', 'outline') : ''}
-      ${full || (free && pile.length) ? btn('trick', 'Ramasser le pli', 'outline') : ''}
-    </div>
-    <div class="hand">${hand.map((c) => btn('card-' + c.id, card(c, cfg), 'hand-card', `aria-pressed="${selected.includes(c.id)}" ${play ? '' : 'disabled'}`)).join('')}</div>`
-    }
-  `
+  $('#play').innerHTML = table(practice ? practice.view() : room, selected, style)
 }
 function confirmAction(title, text, label, fn) {
   show(title, `<form><p>${text}</p>${submit(label)}</form>`, () => {
@@ -439,6 +443,73 @@ function confirmAction(title, text, label, fn) {
     fn()
   })
 }
+// Card values and hit areas stay fixed while the decorative table tilts.
+const motion = matchMedia('(prefers-reduced-motion: reduce)')
+// Capture public cards only, immediately before replacing the table DOM.
+// A WebSocket refresh without a card change must not replay the animation.
+function rememberTable() {
+  if (motion.matches || !immersive(style) || !$('#play .cloth')) return null
+  const previous = new Map()
+  for (const card of document.querySelectorAll('#play [data-piece]')) {
+    previous.set(card.dataset.piece, {
+      inHand: !!card.closest('.hand'),
+      rect: card.getBoundingClientRect(),
+    })
+  }
+  return previous
+}
+function animateMoves(before) {
+  if (!before || motion.matches) return
+  const flight = []
+  for (const card of document.querySelectorAll('#play [data-piece]')) {
+    const old = before.get(card.dataset.piece)
+    const inHand = !!card.closest('.hand')
+    if (old?.inHand === inHand) continue
+    const other = $(`[data-seat="${card.dataset.from}"] .portrait`)
+    const source = old?.rect || (inHand ? $('.plane .stock') : other)?.getBoundingClientRect()
+    if (!source) continue
+    const to = card.getBoundingClientRect()
+    const x = source.x - to.x + (source.width - to.width) / 2
+    const y = source.y - to.y + (source.height - to.height) / 2
+    flight.push({ card, x, y })
+  }
+  for (const { card, x, y } of flight.slice(0, 8)) {
+    card.animate(
+      [
+        {
+          translate: x + 'px ' + y + 'px',
+          rotate: (x < 0 ? -20 : 20) + 'deg',
+          scale: '.65',
+          opacity: 0.25,
+        },
+        {
+          translate: x * 0.36 + 'px ' + (y * 0.36 - 25) + 'px',
+          rotate: '5deg',
+          scale: '1.06',
+          opacity: 1,
+          offset: 0.55,
+        },
+        { translate: '0px 0px', rotate: '0deg', scale: '1', opacity: 1 },
+      ],
+      { duration: 280, easing: 'ease-out' },
+    )
+  }
+}
+document.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || modal.open || motion.matches) return
+  const felt = e.target.closest('.orbit .felt')
+  if (!felt) return
+  const rect = felt.getBoundingClientRect()
+  felt.style.setProperty('--tilt', ((e.clientX - rect.x) / rect.width - 0.5) * 8 + 'deg')
+  felt.style.setProperty('--pitch', ((e.clientY - rect.y) / rect.height - 0.5) * 10 + 'deg')
+})
+document.addEventListener('pointerout', (e) => {
+  const felt = e.target.closest('.orbit .felt')
+  if (felt && !felt.contains(e.relatedTarget)) {
+    felt.style.removeProperty('--tilt')
+    felt.style.removeProperty('--pitch')
+  }
+})
 document.addEventListener('click', async (e) => {
   const button = e.target.closest('button')
   if (!button) return
@@ -447,18 +518,45 @@ document.addEventListener('click', async (e) => {
   if (!a) return
   const [op, n] = a.split('-'),
     i = Number(n)
+  const state = practice ? practice.view() : room
   switch (op) {
+    case 'move':
+      return act('move', { command: n, slot: Number(a.split('-')[2]), ids: selected })
+    case 'compare':
+      return beginPractice()
+    case 'shoe':
+      return act('draw')
+    case 'settings':
+      return preferences()
+    case 'book':
+      return show(esc(state.cfg.title), ruleBook(state.cfg))
+    case 'work':
+      return returnEditor
+        ? returnEditor()
+        : editor(state.key, { ...state.cfg, title: 'Mon ' + state.cfg.title })
+    case 'stop':
+      clearTimeout(robotTimer)
+      practice = null
+      returnEditor = null
+      selected = []
+      history.replaceState(null, '', '/')
+      return home()
+    case 'restart':
+      return beginPractice(state.key, state.cfg, practice.fixture)
+    case 'bid':
+      return act('bid', { value: i })
+    case 'decline':
+      return act('bid', { value: -1 })
+    case 'color':
+      return act('color', { value: items(state.cfg.suits)[i] })
+    case 'call':
+      return act('call', { value: i })
     case 'close':
       return modal.close()
     case 'home':
     case 'saved':
       saved = op === 'saved'
       return home()
-    case 'sound':
-      sound = !sound
-      save('sound', sound)
-      header()
-      return
     case 'profile':
       return show(
         'Mon profil',
@@ -471,7 +569,7 @@ document.addEventListener('click', async (e) => {
     case 'help':
       return show(
         'Comment jouer ?',
-        `<p>Choisis un jeu ou crée ta variante. Dans le salon, copie le lien pour tes amis. Ils peuvent aussi saisir le code à six caractères.</p><p>Ajoute des robots pour essayer seul, sauf en table libre. Sur la table, sélectionne tes cartes puis valide avec « Jouer ». Les règles sont consultables à tout moment.</p><p>Les variantes sont enregistrées dans ce navigateur. Les salons sont temporaires. Après une coupure, tu as une minute pour revenir.</p>`,
+        `<p>Choisis un jeu ou crée ta variante. Dans le salon, copie le lien pour tes amis. Ils peuvent aussi saisir le code à six caractères.</p><p>Utilise le filtre « Avec robots » pour jouer seul. Les commandes changent selon le jeu. Au Kems et au Speed, sélectionne une carte de ta main puis touche une carte au centre. Les règles sont consultables à tout moment.</p><p>Les variantes sont enregistrées dans ce navigateur. Les salons sont temporaires. Après une coupure, tu as une minute pour revenir.</p>`,
       )
     case 'new':
       return choose(true)
@@ -479,6 +577,15 @@ document.addEventListener('click', async (e) => {
       return choose(false)
     case 'join':
       return join()
+    case 'filter':
+      document
+        .querySelectorAll('.filters button')
+        .forEach((el) => el.setAttribute('aria-pressed', String(el === button)))
+      document.querySelectorAll('.tiles .entry').forEach((el, j) => {
+        const { cfg } = games()[j]
+        el.hidden = ![true, cfg.min <= 2 && cfg.max >= 2, canBot(cfg), !canBot(cfg), cfg.tokens > 0][i]
+      })
+      return
     case 'game':
       return create(games()[i].key, games()[i].cfg)
     case 'edit':
@@ -503,18 +610,7 @@ document.addEventListener('click', async (e) => {
     case 'rules': {
       const { cfg, key, phase } = room
       if (isHost() && phase === 'lobby') return editor(key, cfg, 'room')
-      const mode = cfg.mode
-      const list =
-        mode === 'match'
-          ? Object.entries(effects)
-              .filter(([field]) => cfg[field])
-              .map(([field, label]) => `<p><b>${esc(cfg[field])}</b> · ${label}</p>`)
-              .join('')
-          : ''
-      return show(
-        esc(cfg.title),
-        `<p>${esc(cfg.notes)}</p>${list}<p>${esc(cfg.ranks)} · ${esc(cfg.suits)}</p><p>${cfg.tokens} jetons par joueur · ${cfg.turns ? 'Tour par tour' : 'Jeu libre'}</p><p>${mode === 'climb' ? (cfg.groups ? 'Groupes acceptés' : 'Cartes seules') + ' · ' + (cfg.equal ? 'Égalité acceptée' : 'Valeur supérieure') : mode === 'match' ? { either: 'Même couleur ou valeur', suit: 'Même couleur', rank: 'Même valeur' }[cfg.match] : ''}</p>`,
-      )
+      return show(esc(cfg.title), ruleBook(cfg))
     }
     case 'exit':
       return confirmAction(
@@ -533,24 +629,23 @@ document.addEventListener('click', async (e) => {
         () => send({ op: 'lobby' }),
       )
     case 'start':
+      if (practice) {
+        practice.restart()
+        selected = []
+        return renderPractice()
+      }
+      return send({ op })
     case 'bot':
     case 'remove':
       return send({ op, index: i })
     case 'card':
-      if (selected.includes(i)) selected = selected.filter((id) => id !== i)
-      else if (
-        room.cfg.mode === 'match' ||
-        (room.cfg.mode === 'tarot' && !room.discard) ||
-        (room.cfg.mode === 'climb' && !room.cfg.groups)
-      )
-        selected = [i]
-      else selected.push(i)
+      selected = toggleCard(state, selected, i)
       displayPlay()
       return $(`[data-action="card-${i}"]`)?.focus({ preventScroll: true })
     case 'bet':
       return show(
         'Miser des jetons',
-        `<form><label>Mise<input name="amount" type="number" autofocus min="1" max="${room.players[room.me].tokens}" value="1" required></label>${submit('Valider la mise')}</form>`,
+        `<form><label>Mise<input name="amount" type="number" autofocus min="1" max="${state.players[state.me].tokens}" value="1" required></label>${submit('Valider la mise')}</form>`,
         (d) => {
           modal.close()
           act('bet', { amount: +d.amount })
@@ -562,11 +657,21 @@ document.addEventListener('click', async (e) => {
     case 'collect':
     case 'draw':
     case 'pass':
-    case 'dog':
     case 'trick':
       return act(op)
   }
 })
 home()
 connect()
-if (invite && !sessionStorage.getItem('seat')) join(invite)
+if (!sessionStorage.getItem('seat')) {
+  if (invite) join(invite)
+  else if (Object.hasOwn(styles, prototype)) {
+    style = prototype
+    beginPractice()
+    const layout = params.get('atelier')
+    if (['blocks', 'list', 'flow'].includes(layout)) {
+      localStorage.setItem('layout', layout)
+      editor(practice.r.key, { ...practice.r.cfg, title: 'Mon ' + practice.r.cfg.title })
+    }
+  }
+}

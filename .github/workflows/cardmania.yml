@@ -1,0 +1,129 @@
+name: CardMania
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cardmania-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/azuuryy/cardmania
+
+jobs:
+  test:
+    name: Node and Chrome
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run test:e2e
+      - run: docker compose config --quiet
+
+  publish:
+    name: Build, check and publish image
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.repository == 'Azuuryy/CardMania'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      published: ${{ steps.push.outputs.published }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build for the NUC
+        run: |
+          docker build --pull --platform linux/amd64 --build-arg REVISION="$GITHUB_SHA" \
+            -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:main" .
+      - name: Check HTTP, assets and WebSocket in the built image
+        run: |
+          docker run --detach --name smoke -p 127.0.0.1:3202:3000 "$IMAGE:sha-$GITHUB_SHA"
+          trap 'docker logs smoke; docker rm -f smoke' EXIT
+          curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3202/healthz \
+            | jq -e --arg sha "$GITHUB_SHA" '.revision == $sha'
+          for path in / /dm.woff2 /app.js /workshop.js /library.js; do
+            curl -fsS "http://127.0.0.1:3202$path" -o /dev/null
+          done
+          docker exec smoke node -e "
+            const socket = new WebSocket('ws://127.0.0.1:3000/ws')
+            socket.onopen = () => socket.send(JSON.stringify({op:'create',key:'prisme',name:'CI'}))
+            socket.onmessage = e => { if (JSON.parse(e.data).room?.phase === 'lobby') process.exit(0) }
+            setTimeout(() => process.exit(1), 5000)"
+      - name: Publish only the current head of main
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "A newer commit is on main. Skipping publication." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          docker push "$IMAGE:main"
+          docker logout ghcr.io
+          echo 'published=true' >> "$GITHUB_OUTPUT"
+          echo "Published $IMAGE:main and $IMAGE:sha-$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Coolify
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions: {}
+    steps:
+      - name: Request deployment when configured
+        id: trigger
+        env:
+          WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
+          TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+        run: |
+          if [[ -z "$WEBHOOK" && -z "$TOKEN" ]]; then
+            echo "::notice::Image published. Coolify not configured, no deployment requested."
+            echo "Deployment skipped. Set COOLIFY_WEBHOOK and COOLIFY_TOKEN to enable it." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$WEBHOOK" != https://* || -z "$TOKEN" ]]; then
+            echo "::error::Set both COOLIFY_WEBHOOK (HTTPS) and COOLIFY_TOKEN."
+            exit 1
+          fi
+          curl --proto '=https' --max-time 30 --fail --silent --show-error \
+            -X POST -H "Authorization: Bearer $TOKEN" -H 'Accept: application/json' \
+            --url "$WEBHOOK" | jq -e '(.deployments[0].deployment_uuid // "") != ""' >/dev/null
+          echo 'requested=true' >> "$GITHUB_OUTPUT"
+      - name: Verify the public revision
+        if: steps.trigger.outputs.requested == 'true'
+        env:
+          APP_URL: ${{ vars.CARDMANIA_URL || 'https://cardmania.ritsu-dev.eu' }}
+        run: |
+          for attempt in {1..36}; do
+            if curl --proto '=https' --max-time 5 -fsS "${APP_URL%/}/healthz" \
+              | jq -e --arg sha "$GITHUB_SHA" '.revision == $sha' >/dev/null; then
+              echo "Live revision verified: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Coolify accepted the request but the new revision could not be verified."
+          exit 1

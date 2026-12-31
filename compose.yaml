@@ -1,0 +1,7 @@
+services:
+  cardmania:
+    image: cardmania:local
+    build: .
+    ports:
+      - "127.0.0.1:3202:3000"
+    restart: unless-stopped
