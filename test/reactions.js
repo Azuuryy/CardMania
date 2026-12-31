@@ -189,6 +189,9 @@ async function multi() {
     users.push(p)
   }
   const [a, b, c] = users
+  // Each browser receives the same play independently over its own WebSocket.
+  const waitForHand = (p, size) =>
+    p.waitForFunction((n) => document.querySelectorAll('.hand-card').length === n, size)
   await a.locator('.seat strong').nth(2).waitFor()
   await action(a, 'start')
   await a.locator('.stock b').getByText('389', { exact: true }).waitFor()
@@ -209,7 +212,7 @@ async function multi() {
   await Promise.all(
     [b, c].map((p) => p.locator('.calls [data-action^=report-]').evaluate((e) => e.click())),
   )
-  await a.waitForFunction(() => document.querySelectorAll('.hand-card').length === 3)
+  await waitForHand(a, 3)
   await b.locator('.calls [data-action^=report-]').waitFor({ state: 'detached' })
   assert.equal(await a.locator('.hand-card').count(), 3)
   await choose(b)
@@ -218,7 +221,7 @@ async function multi() {
   await c.getByText('Piocher 4', { exact: true }).waitFor()
   assert.equal(await c.locator('.calls [data-action^=report-]').count(), 0)
   await c.getByText('Piocher 4', { exact: true }).click()
-  await c.waitForFunction(() => document.querySelectorAll('.hand-card').length === 6)
+  await waitForHand(c, 6)
   await a.locator('[data-action=draw]:enabled').click()
   await action(a, 'finish')
   await b.locator('[data-action=draw]:enabled').waitFor()
@@ -230,13 +233,14 @@ async function multi() {
     await submit(a)
     await Promise.all(users.map((p) => p.locator('.seat strong').nth(2).waitFor()))
     await action(a, 'start')
+    await Promise.all(users.map((p) => waitForHand(p, 2)))
     await a.locator('.arm-call').waitFor()
   }
   await reset()
   await press(a, 'arm')
   assert.equal(await a.locator('.arm-call').getAttribute('aria-pressed'), 'true')
   await press(a, 'draw')
-  await a.waitForFunction(() => document.querySelectorAll('.hand-card').length === 3)
+  await waitForHand(a, 3)
   assert.equal(await a.locator('.arm-call').count(), 0)
   assert.ok(await c.locator('.report-call').isDisabled())
   await reset()
@@ -249,10 +253,10 @@ async function multi() {
     assert.doesNotMatch(await p.locator('.table-info').innerText(), /Une carte !/)
   }
   await a.locator('.hand-card').first().dragTo(a.locator('.felt'), { force: true })
-  await c
-    .locator('.table-info')
-    .getByText(/Une carte !/)
-    .waitFor()
+  await Promise.all([
+    c.locator('.table-info').getByText(/Une carte !/).waitFor(),
+    waitForHand(a, 1),
+  ])
   assert.ok(await c.locator('.report-call').isDisabled())
   assert.equal(await a.locator('.hand-card').count(), 1)
 
@@ -262,17 +266,17 @@ async function multi() {
   await press(a, 'arm')
   await choose(a)
   await press(a, 'play')
-  await c.locator('.report-call:enabled').waitFor()
+  await Promise.all([c.locator('.report-call:enabled').waitFor(), waitForHand(a, 1)])
   assert.equal(await a.locator('[data-action^=announce-], .arm-call').count(), 0)
   await c.locator('.report-call').click()
-  await a.waitForFunction(() => document.querySelectorAll('.hand-card').length === 3)
+  await waitForHand(a, 3)
   await b.getByText('Piocher 2', { exact: true }).waitFor()
   assert.ok(observed && !leaked)
   assert.equal(await a.locator('[data-action^=dispute-]').count(), 0)
   await b.locator('[data-action^=dispute-]').click()
   await b.getByText(/Tu pioches 4/).waitFor()
   await submit(b)
-  await a.waitForFunction(() => document.querySelectorAll('.hand-card').length === 5)
+  await waitForHand(a, 5)
   await b.locator('[data-action=draw]:enabled').waitFor()
   await Promise.all(users.map((p) => p.locator('.inspection:not([hidden])').waitFor()))
   assert.equal(looks.size, 3)
