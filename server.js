@@ -16,6 +16,15 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { check, clean, settings, deal, act, botMove } from './game.js'
 
 const files = {
+  '/html.js': ['public/html.js', 'text/javascript'],
+  '/scene.css': ['public/scene.css', 'text/css'],
+  '/scene/layout.js': ['public/scene/layout.js', 'text/javascript'],
+  '/scene/motion.js': ['public/scene/motion.js', 'text/javascript'],
+  '/scene/faces.js': ['public/scene/faces.js', 'text/javascript'],
+  '/scene/scene.js': ['public/scene/scene.js', 'text/javascript'],
+  '/scene/center.js': ['public/scene/center.js', 'text/javascript'],
+  '/scene/input.js': ['public/scene/input.js', 'text/javascript'],
+  '/scene/effects.js': ['public/scene/effects.js', 'text/javascript'],
   '/teams.js': ['public/teams.js', 'text/javascript'],
   '/gestures.js': ['public/gestures.js', 'text/javascript'],
   '/play.css': ['public/play.css', 'text/css'],
