@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { presets } from '../public/games.js'
 import { validate } from '../public/rules.js'
+import { settings, deal, botMove } from '../game.js'
 import { pack, unpack, freeTitle, fileName } from '../public/gamefile.js'
 
 test('Chaque jeu exporté puis importé revient à l’identique', () => {
@@ -49,4 +50,29 @@ test('Un titre déjà pris reçoit un numéro sans dépasser 40 caractères', ()
 test('Le nom du fichier reste simple', () => {
   assert.equal(fileName('Été <b>'), 'ete-b.cardmania.json')
   assert.equal(fileName('★'), 'jeu.cardmania.json')
+})
+test('Un jeu importé se joue jusqu’au bout, modèle ou variante, seul ou en équipes', () => {
+  const variant = structuredClone(presets.prisme)
+  variant.title = 'Tilt cruel'
+  variant.rules[5].then = [{ op: 'nextDraw', value: 4 }, { op: 'skip' }]
+  const list = [
+    ['prisme', presets.prisme, 4],
+    ['prisme', variant, 5],
+    ['prisme', { ...variant, teamFormats: ['2v2'], teamFormat: '2v2' }, 4],
+    ['tarot', presets.tarot, 4],
+    ['rami', presets.rami, 3],
+    ['poker', presets.poker, 4],
+  ]
+  for (const [key, source, n] of list) {
+    const { cfg } = unpack(pack({ key, cfg: source }))
+    const r = {
+      cfg: settings(key, cfg),
+      players: Array.from({ length: n }, (_, i) => ({ name: 'J' + i })),
+    }
+    if (cfg.teamFormat === '2v2') r.players.forEach((p, i) => (p.team = i % 2))
+    deal(r)
+    for (let i = 0; i < 3000 && r.phase === 'playing'; i++) botMove(r)
+    assert.equal(r.phase, 'finished', cfg.title)
+    assert.doesNotMatch(r.result, /Aucun coup trouvé/, cfg.title)
+  }
 })

@@ -37,13 +37,17 @@ Glisser une carte dans la main pour la déplacer, y compris pendant le tour des 
 
 ### Jouer en équipes
 
-Dans le salon ou dans **Atelier → Partie → Équipes**, choisir un format compatible avec le nombre de joueurs du modèle. Chaque place doit être occupée avant le lancement. Un invité peut rejoindre une équipe libre. L’hôte peut déplacer un joueur ou un robot, échanger deux places ou mélanger les groupes. Les places restent fixes jusqu’au retour au salon.
+Les formats font partie des règles. Dans **Règles → Autour de la table**, cocher ceux que le jeu autorise. Dans le salon, l’hôte choisit l’un d’eux sous le nom du jeu. Chaque place doit être occupée avant le lancement. Cliquer sur une place libre permet de s’y asseoir ou d’y ajouter un robot. L’hôte peut aussi cliquer sur un joueur pour le déplacer, l’échanger ou le retirer, ou mélanger les groupes. Les places restent fixes jusqu’au retour au salon.
 
-**Voir les cartes de ses coéquipiers** affiche leurs mains en lecture seule sous la tienne. Cette règle est désactivée par défaut. Les paquets à l’aveugle restent cachés. Une victoire directe ou la première place donne la victoire à l’équipe du gagnant. Le décompte des points additionne les scores des membres. Les mises et les jetons restent individuels.
+**Voir les cartes de ses coéquipiers**, au même endroit, affiche leurs mains en lecture seule sous la tienne. Cette règle est désactivée par défaut. Les paquets à l’aveugle restent cachés. Une victoire directe ou la première place donne la victoire à l’équipe du gagnant. Le décompte des points additionne les scores des membres. Les mises et les jetons restent individuels.
 
-Pour créer une carte, ouvrir **Créer un jeu → Tilt ! → Carte action**. Donner un nom comme « Feu », sélectionner **Faire piocher au suivant**, indiquer 3 et choisir une icône. **Ajouter au jeu** crée la règle modifiable. L’action possède son propre identifiant et peut être renommée sans casser la règle. Elle se décline par couleur ou se joue en joker. Dans un jeu classique, elle peut aussi être liée à une carte existante, comme le huit du 8 américain. **Cartes → Palette** permet de personnaliser les teintes et leurs noms. Enregistrer pour retrouver la variante dans **Mes jeux** sur ce navigateur. Les pictogrammes proviennent de [Lucide](https://lucide.dev/) et sont servis localement avec leur [licence](/icons-license).
+Pour créer une carte, ouvrir **Créer un jeu → Tilt ! → Cartes → Carte action**. Donner un nom comme « Feu », sélectionner **Faire piocher au suivant**, indiquer 3 et choisir une icône. **Ajouter au jeu** crée la règle modifiable. L’action possède son propre identifiant et peut être renommée sans casser la règle. Elle se décline par couleur ou se joue en joker. Dans un jeu classique, elle peut aussi être liée à une carte existante, comme le huit du 8 américain. **Cartes → Palette** permet de personnaliser les teintes et leurs noms. Enregistrer pour retrouver la variante dans **Mes jeux** sur ce navigateur. Les pictogrammes proviennent de [Lucide](https://lucide.dev/) et sont servis localement avec leur [licence](/icons-license).
 
-**Atelier** ouvre les règles. Blocs déplie une règle sur place, Liste sépare la navigation et la modification, Flux présente les conditions et actions sur un fil vertical. Le choix de vue est indépendant de la table. Le rendu utilise le DOM, des SVG et des transformations CSS.
+L’atelier montre les règles comme une carte : ce qui permet de poser, ce qui se passe à chaque moment, puis la fin et les points. Les jeux à phases montrent leurs coups et les liens entre les phases. Cliquer sur un élément l’ouvre dans le panneau de droite. **Jouer avec** envoie le jeu au salon sans l’enregistrer.
+
+### Garder et partager un jeu
+
+**Enregistrer** ajoute le jeu à **Mes jeux**, dans ce navigateur. Le modèle CardMania reste intact. Le menu **•••** exporte un fichier, copie le jeu en texte, importe un jeu ou revient au modèle. **Mes jeux → Importer** accepte le fichier ou le texte reçu. Un fichier abîmé ou créé par une version plus récente est refusé sans toucher aux jeux enregistrés. Il n’y a ni compte ni synchronisation : exporter les jeux à conserver avant d’effacer les données du navigateur.
 
 ## Modèles
 
@@ -70,15 +74,15 @@ Pour créer une carte, ouvrir **Créer un jeu → Tilt ! → Carte action**. Don
 
 ## Composer le déroulement
 
-**Créer un jeu → Nouveau jeu → Phases** permet de partir de zéro. Les modèles du catalogue sont des données. Dans **Phases**, on peut aussi copier le déroulement d’un modèle sans changer le paquet ou les réglages. Vérifier la distribution, les jetons et le seuil après cette copie.
+**Créer un jeu → Nouveau jeu → Phases de jeu** permet de partir de zéro. Les modèles du catalogue sont des données. Au même endroit, on peut aussi copier le déroulement d’un modèle sans changer le paquet ou les réglages. Vérifier la distribution, les jetons et le seuil après cette copie.
 
-- Sans phase personnalisée, **Partie** fournit les commandes de base. Dans chaque phase, on peut les garder ou les remplacer par ses boutons.
-- **Départ** prépare la table après la distribution. Les phases se suivent dans l’ordre choisi quand une action « Passer à la phase suivante » est exécutée. « Aller à la phase » vise une destination précise.
-- Un bouton définit sa disponibilité, son libellé et l’événement qui déclenche ensuite les règles. Chaque action de sa liste a sa propre condition. Pour avancer le tour, ajouter « Passer au joueur suivant ».
-- La bibliothèque propose des actions de transfert, des files de joueurs, des votes, des jetons et des comparaisons. Les opérations qui déplacent une sélection sont réservées aux boutons. Les autres sont aussi disponibles dans les règles conditionnelles. Les comparaisons de cinq cartes, la valeur des plis et les procédures de contrat restent des opérations du moteur.
+- Sans phase personnalisée, **Partie** fournit les commandes de base. Dans chaque phase, on peut les garder ou les remplacer par ses propres coups.
+- **Préparation** agit sur la table après la distribution. Les phases se suivent dans l’ordre choisi quand une action « Passer à la phase suivante » est exécutée. « Aller à la phase » vise une destination précise.
+- Un coup définit son nom, quand il est possible et le moment dont il déclenche les règles. Chaque étape a sa propre condition. Pour avancer le tour, ajouter « Passer au joueur suivant ».
+- La bibliothèque propose des actions de transfert, le suivi de ceux qui doivent encore jouer, des votes, des jetons et des comparaisons. Les opérations qui déplacent une sélection sont réservées aux coups. Les autres sont aussi disponibles dans les règles conditionnelles. Les comparaisons de cinq cartes, la valeur des plis et les procédures de contrat restent des opérations du moteur.
 - Une erreur pendant une séquence annule le coup entier. Un jeu peut toutefois avoir des phases sans issue. Tester une partie avant d’inviter le groupe.
 
-**Exemple** · Pour jouer au poker fermé sans échange, ouvrir le modèle, choisir **Phases → Échange**, retirer cette phase et tester. Les deux tours de mise s’enchaînent. Les consignes sont du texte libre à adapter.
+**Exemple** · Pour jouer au poker fermé sans échange, ouvrir le modèle, cliquer sur la phase **Échange**, la supprimer et tester. Les deux tours de mise s’enchaînent. Les consignes sont du texte libre à adapter.
 
 Ce sont des variantes de démonstration. Le tarot s’appuie sur le [règlement de la Fédération française de tarot](https://www.fftarot.fr/assets/documents/ReglementFFT_DonnesLibres.pdf) pour les valeurs et les obligations de jeu. Le résultat indique le contrat et son écart. La répartition entre partenaires, les arrondis officiels, les primes, les cas particuliers de chelem, la restriction d’entame après appel et les donnes à annuler ne sont pas automatisés. Les robots utilisent des choix simples. Les jetons sont fictifs.
 
@@ -87,14 +91,14 @@ Ce sont des variantes de démonstration. Le tarot s’appuie sur le [règlement 
 1. Dans **Créer un jeu**, choisir un modèle ou **Nouveau jeu** pour partir sans règle.
 2. Dans **Cartes**, définir les valeurs par ordre de force, les familles et les copies. Ajouter éventuellement une famille spéciale (atout, excuse ou joker).
 3. Dans **Partie**, régler les mains, les réserves, les jetons et la gestion du tour. **Contrats** associe des points et des rôles aux cartes.
-4. Dans **Règles**, ajouter ou dupliquer une règle. Choisir le déclencheur et combiner les conditions avec **Toutes** ou **Au moins une**. Cliquer sur **Si** pour inverser une condition. Les flèches changent la priorité.
-5. Sélectionner **Tester la partie**, puis **Atelier** pour retrouver le brouillon. **Enregistrer** l’ajoute à **Mes jeux** dans le navigateur. Les règles peuvent aussi être modifiées dans le salon avant la distribution.
+4. Dans **Règles**, cliquer sur **+** dans la zone voulue, ou sur **Autre moment**. Combiner les conditions avec **Toutes** ou **Au moins une**. Cliquer sur **Si** pour inverser une condition.
+5. Sélectionner **Tester**, puis **Atelier** pour retrouver le brouillon. **Enregistrer** l’ajoute à **Mes jeux** dans le navigateur. Les règles peuvent aussi être modifiées dans le salon avant la distribution.
 
 Dans Tilt !, choisir la carte action « Pioche double » et modifier son effet. Elle peut par exemple faire piocher trois cartes au suivant puis sauter son tour si le jeu tourne dans le sens horaire. Ajouter ces deux actions à la même règle. La vue de jeu indique les règles déclenchées.
 
-Toutes les règles actives **Avant de jouer** doivent être satisfaites. Les règles **universelles** évaluent leurs conditions sur le même état avant les effets ordonnés. L’éditeur et le serveur bloquent les conflits détectés, par exemple passer et rejouer sur le même événement. Le contrôle est prudent et peut refuser des conditions complexes qu’il ne sait pas distinguer.
+Toutes les règles de **Je peux poser si** doivent être satisfaites. Les règles **universelles** évaluent leurs conditions sur le même état avant les effets ordonnés. L’éditeur et le serveur bloquent les conflits détectés, par exemple passer et rejouer sur le même événement. Le contrôle est prudent et peut refuser des conditions complexes qu’il ne sait pas distinguer.
 
-Déplacer les règles numérotées par leur poignée, avec les flèches du clavier ou les boutons Monter et Descendre. Une règle **ordonnée** laisse continuer les suivantes, qui voient ses effets. Une règle **prioritaire** interrompt la suite si elle se déclenche. Quand une valeur, une couleur ou une carte action disparaît, ses règles sont désactivées. Rétablir la valeur ou choisir une autre cible les réactive, sauf si elles étaient déjà désactivées manuellement.
+Les numéros donnent l’ordre des règles. **Avancer** et **Reculer** le changent. **Plus d’options** permet de nommer une règle, de la désactiver ou de choisir son ordre d’exécution. Une règle **ordonnée** laisse continuer les suivantes, qui voient ses effets. Une règle **prioritaire** interrompt la suite si elle se déclenche. Quand une valeur, une couleur ou une carte action disparaît, ses règles sont désactivées. Rétablir la valeur ou choisir une autre cible les réactive, sauf si elles étaient déjà désactivées manuellement.
 
 Une victoire ou un décompte final arrête la résolution. Un effet de pioche automatique ne redéclenche pas la règle de pioche. Les consignes libres sont informatives.
 
@@ -147,8 +151,8 @@ npm run test:e2e
 
 Le second test démarre un serveur temporaire et utilise Chrome installé localement via Playwright. La variable `BROWSER_CHANNEL` permet de choisir un autre canal installé. Les captures restent dans `.test-output/`.
 
-Le serveur et les essais locaux partagent `public/engine.js` et `public/rules.js`. Les modèles dans `public/games.js` sont des configurations sérialisables. Le serveur valide les paramètres dans `game.js` et transmet les états privés dans `server.js`. L’atelier est dans `public/studio.js`, la partie locale et le texte des règles dans `public/table.js` et les parcours dans `public/app.js`.
+Le serveur et les essais locaux partagent `public/engine.js` et `public/rules.js`. Les modèles dans `public/games.js` sont des configurations sérialisables. Le serveur valide les paramètres dans `game.js` et transmet les états privés dans `server.js`. L’atelier est dans `public/studio.js` (panneau et onglets), `public/workshop.js` (phases et coups), `public/mapview.js` (carte) et `public/rulemap.js` (lecture des règles en phrases). Le fichier d’échange est décrit dans `public/gamefile.js`, la partie locale et le texte des règles dans `public/table.js` et les parcours dans `public/app.js`.
 
-La table est dans `public/scene/` : `layout.js` calcule les positions, `motion.js` anime les cartes, `faces.js` les dessine, `center.js` traduit l’état du jeu en affichage, `input.js` gère la souris, le doigt et le clavier, `scene.js` relie le tout. Une carte garde le même élément pendant toute la manche. Tout nouveau fichier de `public/` doit aussi être déclaré dans `server.js`.
+La table est dans `public/scene/` : `layout.js` calcule les positions, `motion.js` anime les cartes, `faces.js` les dessine, `center.js` traduit l’état du jeu en affichage, `input.js` gère la souris, le doigt et le clavier, `lobby.js` place les joueurs du salon autour de la même table, `scene.js` relie le tout. Une carte garde le même élément pendant toute la manche. Tout nouveau fichier de `public/` doit aussi être déclaré dans `server.js`.
 
 Les dessins SVG originaux sont dans `public/art.js`. DM Sans est servie localement depuis Fontsource sous licence OFL 1.1.
