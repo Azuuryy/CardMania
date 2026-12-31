@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+defaults:
+  run:
+    shell: bash
+
 permissions:
   contents: read
 
@@ -56,9 +60,20 @@ jobs:
             -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:main" .
       - name: Check HTTP, assets and WebSocket in the built image
         run: |
-          docker run --detach --name smoke -p 127.0.0.1:3202:3000 "$IMAGE:sha-$GITHUB_SHA"
+          docker run --detach --name smoke --health-interval=2s --health-start-period=2s \
+            -p 127.0.0.1:3202:3000 "$IMAGE:sha-$GITHUB_SHA"
           trap 'docker logs smoke; docker rm -f smoke' EXIT
-          curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:3202/healthz \
+          for attempt in {1..30}; do
+            state=$(docker inspect -f '{{.State.Health.Status}}' smoke)
+            if [[ "$state" == healthy ]]; then break; fi
+            if [[ "$(docker inspect -f '{{.State.Running}}' smoke)" != true ]]; then break; fi
+            sleep 1
+          done
+          if [[ "$state" != healthy ]]; then
+            docker inspect -f '{{json .State.Health}}' smoke
+            exit 1
+          fi
+          curl --max-time 5 -fsS http://127.0.0.1:3202/healthz \
             | jq -e --arg sha "$GITHUB_SHA" '.revision == $sha'
           for path in / /dm.woff2 /app.js /workshop.js /library.js; do
             curl -fsS "http://127.0.0.1:3202$path" -o /dev/null
