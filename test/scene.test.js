@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { layout, slot, seat, hit } from '../public/scene/layout.js'
 import { front, describe, back } from '../public/scene/faces.js'
+import { appended } from '../public/html.js'
 import { presets } from '../public/games.js'
 import { deck } from '../game.js'
 
@@ -94,4 +95,11 @@ test('Une famille personnalisée est dessinée avec son propre symbole', () => {
     free = cards.find((c) => c.type === 'free')
   assert.match(front(trump, presets.tarot), /data-kind="trump"/)
   assert.match(front(free, presets.tarot), /data-kind="free"/)
+})
+test('Les nouvelles lignes d’une liste tronquée sont retrouvées', () => {
+  assert.deepEqual(appended(['a', 'b', 'c'], ['b', 'c', 'd']), ['d'])
+  assert.deepEqual(appended(['a', 'a'], ['a', 'a', 'a']), ['a'])
+  assert.deepEqual(appended(['a'], ['a']), [])
+  assert.deepEqual(appended(['a'], ['x', 'y']), ['x', 'y'])
+  assert.deepEqual(appended([], ['a']), ['a'])
 })

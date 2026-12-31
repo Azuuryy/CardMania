@@ -3,7 +3,7 @@ import { label } from '../teams.js'
 import { items } from '../rules.js'
 import { paintAt } from '../policy.js'
 import { deck } from '../engine.js'
-import { esc } from '../html.js'
+import { esc, appended } from '../html.js'
 import { layout, slot, seat, place, trick } from './layout.js'
 import { attach, detach, sprites, sprite, drop as discard, motion, hooks, ring } from './motion.js'
 import { front, back, describe, titleOf } from './faces.js'
@@ -66,6 +66,7 @@ export function mount(root, { act, select, sort, toast }) {
     allowed = null,
     waiting = null,
     gathering = null,
+    lines = [],
     ghosts = 0,
     alive = true
   attach(el.cards, el.rotation)
@@ -301,12 +302,20 @@ export function mount(root, { act, select, sort, toast }) {
   }
   function make(c, at) {
     if (sprites.has(c.id)) discard(sprites.get(c.id))
-    const s = sprite(c.id, at, { front: front(c, state.view.cfg), back })
+    const s = sprite(c.id, at, { back })
     s.el.dataset.piece = c.id
+    dress(s, c)
+    return s
+  }
+  // A card can change while it is held: naming the trump suit turns its cards into trumps.
+  function dress(s, c) {
+    const look = [c.type, c.value, c.symbol, c.suit, c.actionId].join('|')
+    if (s.look === look) return
+    s.look = look
+    s.el.querySelector('.front').innerHTML = front(c, state.view.cfg)
     s.el.dataset.value = c.value
     s.el.dataset.symbol = c.symbol
-    s.card = c
-    return s
+    s.el.setAttribute('aria-label', titleOf(c, state.view.cfg))
   }
   function leave(s, to) {
     toTable(s)
@@ -384,18 +393,23 @@ export function mount(root, { act, select, sort, toast }) {
     for (const s of list) if (!s.leaving) leave(s, away(goal))
   }
   // The engine clears a trick in the same move as its last card, so that card is only named in the log.
-  function lastOfTrick(before, view) {
-    const seen = new Set(before.log)
+  function lastOfTrick(view, news) {
+    const { cfg } = view,
+      trump = cfg.trumpRanks ? cfg.auction[view.bid]?.name : null
     const names = view.players.map((p, i) => [p.name + ' joue ', i])
-    for (const line of [...view.log].reverse()) {
-      if (seen.has(line)) continue
+    for (const line of [...news].reverse()) {
       const found = names.find(([start]) => line.startsWith(start))
       if (!found || found[1] === view.me) continue
       const text = line.slice(found[0].length).replace(/\.$/, '')
-      const c = deck(view.cfg).find(
-        (v) => v.value + v.symbol === text || v.value + ' ' + v.symbol === text,
-      )
-      if (c) return { ...c, owner: found[1] }
+      const c = deck(cfg).find((v) => v.value + v.symbol === text || v.value + ' ' + v.symbol === text)
+      // Its real number is unknown here, so it gets one no other card can have.
+      if (c)
+        return {
+          ...c,
+          id: -1 - ghosts++,
+          owner: found[1],
+          type: c.symbol === trump ? 'trump' : c.type,
+        }
     }
     return null
   }
@@ -422,6 +436,9 @@ export function mount(root, { act, select, sort, toast }) {
     waiting = null
     const before = state.view,
       still = !before && !fresh
+    // Practice hands over the live log, so keep a copy of the lines already seen.
+    const news = appended(lines, view.log)
+    lines = [...view.log]
     state.view = view
     state.mode = mode
     const ids = new Set(view.hand.map((c) => c.id))
@@ -458,8 +475,8 @@ export function mount(root, { act, select, sort, toast }) {
       let goal = view.players.findIndex((p, i) => p.tricks > (before.players[i].tricks || 0))
       if (goal < 0) goal = view.players.findIndex((p, i) => p.count > before.players[i].count)
       if (goal < 0) goal = view.turn
-      const last = fromHand.length ? null : lastOfTrick(before, view)
-      if (last && !ids.has(last.id)) {
+      const last = fromHand.length ? null : lastOfTrick(view, news)
+      if (last) {
         const s = make(last, { ...seat(L, last.owner), s: 0.5, f: 180, r: 40 })
         toTable(s)
         s.to = { ...trick(L, last.owner), f: 0 }
@@ -489,6 +506,7 @@ export function mount(root, { act, select, sort, toast }) {
     // 2. Cards that entered the hand.
     view.hand.forEach((c) => {
       let s = sprites.get(c.id)
+      if (s) dress(s, c)
       if (s?.zone === 'hand') return
       const i = state.order.indexOf(c.id)
       if (s && wasShown.has(c.id)) {
@@ -508,6 +526,7 @@ export function mount(root, { act, select, sort, toast }) {
     })
 
     // 3. Cards that reached the felt.
+    for (const c of visible) if (sprites.has(c.id)) dress(sprites.get(c.id), c)
     const added = visible.filter((c) => sprites.get(c.id)?.zone !== 'table')
     added.forEach((c, i) => {
       let s = sprites.get(c.id)

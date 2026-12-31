@@ -5,7 +5,7 @@ import { presets, items, upgrade, blank } from './games.js'
 import { canBot } from './rules.js'
 import { studio } from './studio.js'
 import { ruleBook, toggleCard, sandbox, styles } from './table.js'
-import { esc, btn } from './html.js'
+import { esc, btn, appended } from './html.js'
 import { mount } from './scene/scene.js'
 import { motion } from './scene/motion.js'
 import { audio } from './scene/effects.js'
@@ -25,7 +25,8 @@ const save = (key, v) => localStorage.setItem(key, JSON.stringify(v))
 let profile = read('profile', { name: 'Joueur' + Math.floor(100 + Math.random() * 900), avatar: 1 })
 let sound = read('sound', true),
   scene = null,
-  seen = 0,
+  heard = [],
+  unread = 0,
   library = read('games', []).map(({ key, cfg }) => ({ key, cfg: upgrade(key, cfg) })),
   saved = false
 let room = null,
@@ -371,7 +372,8 @@ function openTable() {
         : ''
     }</div>`
   document.body.classList.add('at-table')
-  seen = room?.chat.length || 0
+  heard = room?.chat || []
+  unread = 0
   if (!practice) bindChat()
   scene = mount($('#play'), {
     act,
@@ -407,7 +409,7 @@ function displayPlay(fresh = false) {
 }
 const panelOpen = () => !$('#panel')?.hidden
 function tableHeader(title, middle, end) {
-  const news = !practice && !panelOpen() ? room.chat.length - seen : 0
+  const news = practice ? 0 : unread
   write(
     $('header'),
     `<div class="table-bar"><div class="where">${middle}<h2>${esc(title)}</h2></div><div class="end">${end}
@@ -423,7 +425,7 @@ const feed = (log) =>
 function togglePanel() {
   const panel = $('#panel')
   panel.hidden = !panel.hidden
-  if (room) seen = room.chat.length
+  unread = 0
   practice ? practiceHeader() : roomHeader()
   if (!panel.hidden) {
     const chat = panel.querySelector('.chat')
@@ -486,9 +488,10 @@ function practiceMove(move) {
 }
 function renderTable(fresh) {
   openTable()
-  roomHeader()
   const { log, chat, code } = room
-  if (panelOpen()) seen = chat.length
+  unread = panelOpen() ? 0 : unread + appended(heard, chat).length
+  heard = chat
+  roomHeader()
   write($('#panel .feed'), feed(log))
   const box = $('#panel .chat')
   const text =

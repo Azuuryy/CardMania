@@ -933,6 +933,18 @@ html[data-motion='full'] .rotation {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+  /* A variant may offer a dozen moves: they scroll here instead of leaving the screen. */
+  max-height: max(116px, 28dvh);
+  overflow: hidden auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  margin: -5px;
+  padding: 5px 5px 8px;
+}
+.scene .moves button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 .moves .wait {
   padding: 8px 14px;
@@ -1001,7 +1013,7 @@ html[data-motion='full'] .rotation {
   width: 196px;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: safe center;
   align-items: stretch;
   gap: 8px;
   padding: 8px 12px 8px 4px;
@@ -1011,6 +1023,10 @@ html[data-motion='full'] .rotation {
 .scene.flat .moves,
 .scene.flat .table-info {
   flex: none;
+}
+.scene.flat .moves {
+  max-height: none;
+  overflow: visible;
 }
 .scene.flat .moves,
 .scene.flat .order-bar {

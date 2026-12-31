@@ -317,8 +317,150 @@ async function settings() {
     assert.ok(await p.locator(`header [data-action=${action}]`).isVisible(), action)
 }
 
+// Robots play whole rounds straight into the scene, from live objects (practice) then from copies (room).
+async function tricks() {
+  const p = await open(1280, 800, {}, '/?proto=club')
+  const issues = await p.evaluate(async () => {
+    const { mount } = await import('/scene/scene.js')
+    const { sandbox } = await import('/table.js')
+    const { presets } = await import('/games.js')
+    const out = []
+    let closed = 0,
+      trumps = 0
+    const old = document.querySelector('#play'),
+      root = old.cloneNode(false)
+    old.replaceWith(root)
+    const scene = mount(root, { act() {}, select() {}, sort() {}, toast() {} })
+    const kinds = (where, symbol) => {
+      for (const el of root.querySelectorAll(where)) {
+        const gold = !!el.querySelector('[data-kind=trump]')
+        if (gold) trumps++
+        if (gold !== (el.dataset.symbol === symbol))
+          out.push(where + ' ' + el.dataset.value + el.dataset.symbol + ' atout : ' + gold)
+      }
+    }
+    for (const copy of [false, true])
+      for (let round = 0; round < 3; round++) {
+        const g = sandbox(presets.belote, 'belote')
+        const view = () => (copy ? structuredClone(g.view()) : g.view())
+        const show = (fresh) => {
+          const v = view()
+          scene.update(v, { order: v.hand.map((c) => c.id), fresh })
+        }
+        show(true)
+        let symbol
+        for (let i = 0; i < 60 && g.r.phase === 'playing'; i++) {
+          const before = g.r.pile.length
+          g.robot()
+          show(false)
+          symbol ??= g.r.players.flatMap((x) => x.hand).find((c) => c.type === 'trump')?.symbol
+          if (symbol) {
+            kinds('.hand-card', symbol)
+            kinds('.on-table:not([aria-hidden])', symbol)
+          }
+          if (before !== 3 || g.r.pile.length) continue
+          closed++
+          const n = root.querySelectorAll('.on-table:not([aria-hidden])').length
+          if (n !== 4) out.push((copy ? 'salon' : 'essai') + ' : pli à ' + n + ' cartes')
+        }
+      }
+    scene.destroy()
+    if (closed < 40 || !trumps) out.push('trop peu de plis : ' + closed)
+    return out
+  })
+  assert.deepEqual([...new Set(issues)].slice(0, 6), [])
+}
+
+// The server keeps the last 35 messages only: the badge must not rely on their number.
+async function unread() {
+  const [a, b] = await room('president', [
+    [900, 700],
+    [900, 700],
+  ])
+  const say = async (n) => {
+    for (let i = 0; i < n; i++) {
+      await b.fill('#msg', 'message ' + i)
+      await b.press('#msg', 'Enter')
+      await b.waitForFunction(() => !document.querySelector('#msg').value)
+    }
+  }
+  const toggle = () => a.locator('header [data-action=panel]').click()
+  await b.locator('header [data-action=panel]').click()
+  await say(36)
+  await b.fill('#msg', 'fin')
+  await b.press('#msg', 'Enter')
+  await a.locator('.unread', { hasText: /^37$/ }).waitFor()
+  await toggle()
+  await a.locator('.chat p', { hasText: 'fin' }).waitFor()
+  await toggle()
+  assert.equal(await a.locator('.unread').count(), 0)
+  await b.fill('#msg', 'encore')
+  await b.press('#msg', 'Enter')
+  await a.locator('.unread', { hasText: /^1$/ }).waitFor()
+}
+
+// Variants may hold 8 contracts or 12 moves with long names: each must stay within reach.
+async function crowded() {
+  const p = await open(1280, 800, {}, '/?proto=club')
+  for (const [width, height] of [
+    [320, 568],
+    [375, 812],
+    [812, 375],
+    [1024, 768],
+  ]) {
+    await p.setViewportSize({ width, height })
+    for (const kind of ['contrats', 'actions']) {
+      const issues = await p.evaluate(async (kind) => {
+        const { mount } = await import('/scene/scene.js')
+        const { sandbox } = await import('/table.js')
+        const { presets } = await import('/games.js')
+        const cfg = structuredClone(kind === 'contrats' ? presets.tarot : presets.rami)
+        if (kind === 'contrats')
+          cfg.auction = Array.from({ length: 8 }, (_, i) => ({
+            ...cfg.auction[0],
+            name: 'Contrat très audacieux ' + (i + 1),
+          }))
+        else
+          cfg.phases[0].moves = Array.from({ length: 12 }, (_, i) => ({
+            ...cfg.phases[0].moves[0],
+            id: 'coup' + i,
+            name: 'Une action au nom vraiment long ' + (i + 10),
+          }))
+        const old = document.querySelector('#play'),
+          root = old.cloneNode(false)
+        old.replaceWith(root)
+        const scene = mount(root, { act() {}, select() {}, sort() {}, toast() {} })
+        const v = sandbox(cfg, 'essai').view()
+        scene.update(v, { order: v.hand.map((c) => c.id) })
+        await new Promise((r) => setTimeout(r, 120))
+        const out = [],
+          buttons = [...root.querySelectorAll('.dock button')]
+        if (buttons.length < 10) out.push('boutons absents : ' + buttons.length)
+        for (const b of buttons) {
+          b.scrollIntoView({ block: 'nearest' })
+          const r = b.getBoundingClientRect(),
+            name = b.textContent.trim() || b.dataset.action
+          const reach = [r.top + 3, r.bottom - 3].every((y) =>
+            b.contains(document.elementFromPoint(r.x + r.width / 2, y)),
+          )
+          if (!reach) out.push('hors d’atteinte : ' + name)
+          if (b.scrollWidth > b.clientWidth + 1 || r.left < 0 || r.right > innerWidth)
+            out.push('déborde : ' + name)
+        }
+        if (root.scrollTop) out.push('la scène a défilé')
+        const hand = root.querySelector('.hand-card').getBoundingClientRect(),
+          dock = root.querySelector('.dock').getBoundingClientRect()
+        if (dock.left < hand.left && dock.bottom > hand.top + 12) out.push('recouvre la main')
+        scene.destroy()
+        return out
+      }, kind)
+      assert.deepEqual(issues, [], `${kind} en ${width}×${height}`)
+    }
+  }
+}
+
 const only = process.argv[2]
-const jobs = { persistence, gestures, settings }
+const jobs = { persistence, gestures, settings, tricks, unread, crowded }
 for (const key of Object.keys(presets)) jobs[key] = () => game(key)
 const queue = Object.entries(jobs).filter(([name]) => !only || only.split(',').includes(name))
 const failed = []

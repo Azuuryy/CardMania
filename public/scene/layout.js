@@ -36,7 +36,7 @@ export function layout({
   const base = H - ch / 2 - arc - (narrow || flat ? 8 : 14)
   const top = base - ch / 2 - (rows - 1) * rowGap
   const lift = narrow || flat ? 14 : 22
-  const dockY = flat ? 0 : top - lift - dock
+  const dockY = flat ? 0 : Math.max(0, top - lift - dock)
   const feltY = flat ? 34 : narrow ? 60 : 76
   const felt = {
     w: Math.min(W * (narrow ? 0.92 : 0.82), 1180),
