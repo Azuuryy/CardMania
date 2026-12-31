@@ -1,14 +1,16 @@
 import { icon } from './art.js'
 import { esc } from './html.js'
-import { items, allSuits } from './rules.js'
-import { universal } from './policy.js'
+import { library } from './library.js'
+import { items, allSuits, passes } from './rules.js'
+import { glyph, effectIcon } from './desk.js'
+import { canStack, universal } from './policy.js'
 import { available } from './teams.js'
 import { face } from './scene/faces.js'
 import { zones, zoneOf, orderOf, cardOf, sentence, links, moveText, stepText } from './rulemap.js'
 
 const add = (cmd, title) =>
   `<button type="button" class="ghost" data-cmd="${cmd}" aria-label="${esc(title)}" title="${esc(title)}">${icon('plus')}</button>`
-const zone = (title, tools, body, cls = '', attrs = '') =>
+export const zone = (title, tools, body, cls = '', attrs = '') =>
   `<section class="zone ${cls}" ${attrs}><div class="inside"><div class="head"><h3>${title}</h3>${tools}</div>${body}</div></section>`
 
 export function sampleCard(c, cfg) {
@@ -26,6 +28,90 @@ export function sampleCard(c, cfg) {
       symbol: action.neutral ? '' : card.symbol,
     })
   return face(card, cfg)
+}
+const badge = (symbol, label, title, cls = '') =>
+  `<span class="effect-badge ${cls}" aria-hidden="true" title="${esc(title)}">${glyph(symbol)}${esc(label)}</span>`
+const effectSymbols = {
+  ...effectIcon,
+  selfDraw: 'hand',
+  clear: 'eraser',
+  matchNext: 'hash',
+  forfeit: 'flag',
+  trick: 'crown',
+  take: 'inbox',
+  pot: 'hand-coins',
+  win: 'trophy',
+  rank: 'crown',
+  score: 'gem',
+  teams: 'users',
+  end: 'circle-stop',
+  next: 'arrow-right',
+  previous: 'arrow-left',
+  blind: 'ghost',
+  inspect: 'eye',
+  split: 'shuffle',
+  reveal: 'eye',
+}
+const groups = {
+  table: 'layers',
+  hand: 'hand',
+  hidden: 'ghost',
+  turn: 'arrow-right',
+  money: 'coins',
+  points: 'trophy',
+}
+const symbolOf = (op) => effectSymbols[op] || groups[library[op]?.section] || 'zap'
+const conditionIcons = {
+  suit: 'palette',
+  rank: 'hash',
+  playable: 'hand',
+  wild: 'sparkles',
+  action: 'zap',
+  ordinary: 'layers',
+  last: 'flag',
+  stacked: effectIcon.stackDraw,
+}
+export function choiceBadge(kind, key, part, cfg) {
+  if (kind === 'card') {
+    const rule = cfg.rules.find(
+      (r) =>
+        !r.off && r.on === 'play' && r.when.some((c) => c.test === 'card' && c.value === key && !c.not),
+    )
+    return rule?.then.length
+      ? effectBadges(rule, cfg, rule.name, true)
+      : badge('zap', '', 'Carte action')
+  }
+  if (kind === 'condition') return badge(conditionIcons[key], '', '')
+  if (kind === 'effect')
+    return key === 'accept' ? '' : badge(key === 'return' ? 'rotate-ccw' : 'ban', '', '')
+  if (key === 'nextDraw')
+    return canStack(part) ? badge(effectIcon.stackDraw, '', 'Cumulable', 'stack') : ''
+  return badge(symbolOf(key), '', '')
+}
+function effectBadges(r, cfg, description, compact = false) {
+  const badges = []
+  for (const step of r.then) {
+    const { op, value } = step
+    const name = sentence({ ...r, then: [step] }, cfg).then
+    if (op === 'stackDraw' || op === 'nextDraw') {
+      badges.push(
+        badge(
+          canStack(step) ? effectIcon.stackDraw : null,
+          '+' + value,
+          name,
+          canStack(step) ? 'stack' : 'draw',
+        ),
+      )
+      if (step.dispute) badges.push(badge('shield', '', 'Contestation possible', 'challenge'))
+      if (op === 'stackDraw' && !step.keep) badges.push(badge('ban', '', 'Tour sauté après la pioche'))
+    } else {
+      const symbol = symbolOf(op)
+      const short = op === 'peek' ? value + ' s' : (value ?? '')
+      badges.push(badge(symbol, compact || r.then.length > 1 ? short : name, name))
+    }
+  }
+  if (badges.length > 5) badges.splice(4, Infinity, badge(null, '+' + (badges.length - 4), description))
+  return `<span class="effect-badges" aria-hidden="true">${badges.join('')}</span>`
 }
 function ruleCard(cfg, i, on) {
   const r = cfg.rules[i],
@@ -45,7 +131,7 @@ function ruleCard(cfg, i, on) {
   const place = zoneOf(r) === 'end' && r.on !== 'play' ? zones[r.on] + ' : ' : ''
   const attrs = `type="button" data-cmd="pick:${i}" data-rule="${i}" title="${esc(r.name)}" aria-pressed="${on}"`
   if (picture)
-    return `<button class="card-rule ${r.off ? 'off' : ''}" ${attrs}>${mark}<span class="picture">${picture}</span><b>${esc(text.when.replace(/^Carte /, ''))}</b><span class="text">${esc(text.then)}</span>${chips}</button>`
+    return `<button class="card-rule ${r.off ? 'off' : ''}" ${attrs} aria-label="${esc([text.when, text.then, ...notes].join(' · '))}">${mark}<span class="picture">${picture}</span><b>${esc(text.when.replace(/^Carte /, ''))}</b>${effectBadges(r, cfg, text.then)}${chips}</button>`
   return `<button class="rule ${n ? 'ranked' : ''} ${r.off ? 'off' : ''}" ${attrs}>${mark}<span class="text">${esc(place + text.when)}${text.then ? `<b>${esc(text.then)}</b>` : ''}</span>${chips}</button>`
 }
 function ruleZone(cfg, id, sel, empty) {
@@ -136,9 +222,44 @@ function flow(cfg, sel) {
       .join('')}
     <button type="button" class="key" data-cmd="flow:phase">${icon('plus')}Phase</button></div>`
 }
+function tableRules(cfg, sel, teams) {
+  const tile = (cmd, title, detail) =>
+    `<button type="button" class="rule" data-cmd="${cmd}" aria-pressed="${sel?.type === cmd}"><b>${title}</b><span>${esc(detail)}</span></button>`
+  const turns = [cfg.turns ? 'Chacun son tour' : 'Tous en même temps']
+  if (cfg.turns && cfg.pass !== 'none') turns.push(passes[cfg.pass])
+  if (cfg.interrupt && cfg.interrupt !== 'off') turns.push('Coupe hors tour')
+  const a = cfg.announcement
+  const options = [tile('turns', 'Tours, passes et coupes', turns.join(' · '))]
+  if (teams)
+    options.push(
+      tile(
+        'hands',
+        'Mains des coéquipiers',
+        cfg.shareHands ? 'Mains visibles entre coéquipiers' : 'Mains privées',
+      ),
+    )
+  if ((!cfg.phases.length && cfg.turns) || a)
+    options.push(
+      tile(
+        'announcement',
+        'Annonce obligatoire',
+        a
+          ? `« ${a.label} » à ${a.count} carte${a.count > 1 ? 's' : ''} · oubli +${a.penalty}`
+          : 'Désactivée',
+      ),
+    )
+  return zone(
+    'Règles de table',
+    '',
+    '<div class="table-options">' + options.join('') + '</div>',
+    'table-rules',
+  )
+}
+
 export function mapHtml(cfg, sel) {
-  const modes = Object.values(available(cfg))
-  const teams = Object.keys(available(cfg)).some((m) => m !== 'solo')
+  const allowed = available(cfg)
+  const modes = Object.values(allowed)
+  const teams = Object.keys(allowed).some((m) => m !== 'solo')
   const people = cfg.min === cfg.max ? cfg.min : cfg.min + ' à ' + cfg.max
   return (
     zone(
@@ -147,11 +268,11 @@ export function mapHtml(cfg, sel) {
       `<button type="button" class="rule around" data-cmd="table" aria-pressed="${sel?.type === 'table'}">
         <span>${icon('users')}${people} joueur${cfg.max > 1 ? 's' : ''}</span>
         <span>${modes.map((m) => `<i class="chip">${m}</i>`).join('') || 'Aucun format'}</span>
-        ${teams ? `<span>${cfg.shareHands ? 'Mains visibles entre coéquipiers' : 'Mains privées'}</span>` : ''}
-        <span>${cfg.turns ? 'Chacun son tour' : 'Tous en même temps'}</span></button>`,
+      </button>`,
     ) +
     (cfg.phases.length ? flow(cfg, sel) : '') +
-    turn(cfg, sel)
+    turn(cfg, sel) +
+    tableRules(cfg, sel, teams)
   )
 }
 

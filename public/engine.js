@@ -8,10 +8,27 @@ function randomInt(limit) {
   return sample[0] % limit
 }
 
-import { definitions } from './policy.js'
+import { definitions, stackId, criteriaOf } from './policy.js'
 import { normal } from './library.js'
 import { transaction, runSteps, initBoard, moveBoard, boardBot } from './formats.js'
-import { items, matches, blocked, parsePoints, reserveSize, strongest, single } from './rules.js'
+import {
+  items,
+  deckSize,
+  matches,
+  blocked,
+  parsePoints,
+  reserveSize,
+  strongest,
+  single,
+  sameFace,
+  canInterrupt,
+  canPass,
+  canDraw,
+  canPay,
+  legalPlay,
+  mayReport,
+  stranded,
+} from './rules.js'
 
 export function check(value, message = 'Action impossible.') {
   if (!value) throw Error(message)
@@ -30,18 +47,22 @@ function shuffle(cards) {
   }
   return cards
 }
-export function deck(cfg) {
+// The scene only needs the distinct faces to reconstruct the last trick.
+export function cardFaces(cfg) {
   const map = parsePoints(cfg.points)
-  const sets = items(cfg.suits)
+  const suits = items(cfg.suits)
+  const ranks = items(cfg.ranks)
+  const sets = suits
     .map((symbol) => ({ symbol, ranks: cfg.ranks, type: 'normal', copies: cfg.copies }))
     .concat(cfg.extras)
-  const cards = []
+  const faces = []
   sets.forEach(({ symbol, ranks, type, copies }, suit) => {
-    for (let i = 0; i < copies; i++)
-      items(ranks).forEach((value, rank) => {
-        const points = map.get(symbol + value) ?? map.get(value) ?? map.get('*')
-        const bound = definitions(cfg).find((a) => a.face === value)
-        cards.push({
+    items(ranks).forEach((value, rank) => {
+      const points = map.get(symbol + value) ?? map.get(value) ?? map.get('*')
+      const bound = definitions(cfg).find((a) => a.face === value)
+      faces.push({
+        copies,
+        card: {
           symbol,
           suit,
           value,
@@ -49,26 +70,52 @@ export function deck(cfg) {
           type,
           ...points,
           ...(bound ? { actionId: bound.id } : {}),
-        })
+        },
       })
+    })
   })
-  const suits = items(cfg.suits)
   for (const [index, a] of definitions(cfg).entries()) {
     if (a.face) continue
     for (const [i, symbol] of (a.neutral ? [''] : suits).entries()) {
-      for (let j = 0; j < a.copies; j++)
-        cards.push({
+      faces.push({
+        copies: a.copies,
+        card: {
           symbol,
           suit: a.neutral ? sets.length : i,
           value: a.name,
           actionId: a.id,
           type: a.neutral ? 'wild' : 'action',
-          rank: items(cfg.ranks).length + index,
+          rank: ranks.length + index,
           ...map.get('*'),
-        })
+        },
+      })
     }
   }
-  return shuffle(cards).map((card, id) => ({ ...card, id }))
+  return faces
+}
+export function deck(cfg) {
+  const size = deckSize(cfg)
+  // Check allocation only when starting a game. Leave room for the transactional
+  // copy and for serialization. A compact imported config can describe billions of cards.
+  const heap = globalThis.performance?.memory
+  const runtime = globalThis.process
+  const heapSpace = runtime?.getBuiltinModule?.('node:v8')?.getHeapStatistics().total_available_size
+  const available = Math.min(
+    runtime?.availableMemory?.() || Infinity,
+    heapSpace ?? (heap ? heap.jsHeapSizeLimit - heap.usedJSHeapSize : 2 ** 32),
+  )
+  check(
+    Number.isSafeInteger(size) && size > 0 && size < 2 ** 32 && size * 1024 <= available,
+    'Mémoire insuffisante pour distribuer ce paquet. Réduis le nombre d’exemplaires.',
+  )
+  const cards = []
+  for (const { card, copies } of cardFaces(cfg)) {
+    for (let i = 0; i < copies; i++) cards.push(card)
+  }
+  shuffle(cards)
+  // Assign IDs after shuffling so an ID never identifies a rank or a suit.
+  for (let id = 0; id < cards.length; id++) cards[id] = { ...cards[id], id }
+  return cards
 }
 function sort(p) {
   p.hand.sort((a, b) => a.suit - b.suit || a.rank - b.rank)
@@ -128,6 +175,17 @@ function distribute(r) {
     color: null,
     log: ['Distribution terminée.'],
     skips: [],
+    passed: [],
+    lastPlay: null,
+    matchOnly: false,
+    debt: null,
+    disputeProof: null,
+    inspections: [],
+    verdict: null,
+    notices: [],
+    pickState: null,
+    reactionId: r.reactionId || 0,
+    flow: null,
     lead: null,
     winner: null,
     result: '',
@@ -135,7 +193,15 @@ function distribute(r) {
     trace: [],
   })
   for (const p of players)
-    Object.assign(p, { hand: [], won: [], bonus: 0, points: 0, tokens: cfg.tokens, tricks: 0 })
+    Object.assign(p, {
+      hand: [],
+      won: [],
+      bonus: 0,
+      points: 0,
+      tokens: cfg.tokens,
+      tricks: 0,
+      folded: false,
+    })
   for (let i = 0; i < count; i++) players[i % n].hand.push(cards.pop())
   if (replay) {
     exchange(players, cfg.exchange)
@@ -159,20 +225,24 @@ function distribute(r) {
   else if (r.stage === 'play' && r.phase === 'playing')
     for (let i = 0; i < flow.skip; i++) advance(r, r.turn)
 }
-function nextIndex(r, start) {
+function nextIndex(r, start, direction = r.direction) {
   const n = r.players.length
   for (let d = 1; d <= n; d++) {
-    const i = (start + d * r.direction + n) % n
-    if (!r.players[i].place && !r.skips.includes(i)) return i
+    const i = (start + d * direction + n) % n
+    if (!r.players[i].place && !r.skips.includes(i) && !r.board?.folded.includes(i)) return i
   }
   return -1
 }
 function advance(r, start) {
   let next = nextIndex(r, start)
-  if (next === -1 || next === r.lead) {
+  const allPassed = r.passed.length && r.players.every((p, i) => p.place || r.passed.includes(i))
+  const backToLeader = next === r.lead && (r.cfg.pass === 'round' || r.passed.length > 0)
+  if (next === -1 || backToLeader || allPassed) {
+    const lead = r.lead
     r.lead = null
     r.skips = []
-    if (next === -1) next = nextIndex(r, start)
+    r.passed = []
+    if (next === -1 || allPassed) next = nextIndex(r, lead ?? start)
     if (next === -1) {
       r.phase = 'finished'
       return
@@ -182,11 +252,16 @@ function advance(r, start) {
   }
   r.turn = next
 }
+function closeReply(r) {
+  r.lastPlay = null
+  r.matchOnly = false
+}
 function clearTable(r) {
+  closeReply(r)
   r.used.push(...r.pile.splice(0))
   r.color = null
 }
-function draw(r, p, n) {
+function draw(r, p, n, received) {
   if (!p) return 0
   let i = 0
   while (i < n) {
@@ -194,6 +269,7 @@ function draw(r, p, n) {
       r.stock = shuffle(r.used.splice(0).map(({ owner, ...card }) => card))
     if (!r.stock.length) break
     p.hand.push(r.stock.pop())
+    if (received) received.card = p.hand.at(-1).id
     i++
   }
   sort(p)
@@ -215,6 +291,7 @@ function take(r, index) {
     } else p.won.push(c)
   }
   p.tricks++
+  closeReply(r)
   r.pile = []
   r.color = null
   r.turn = index
@@ -253,20 +330,85 @@ function score(r) {
   }
   r.phase = 'finished'
 }
-function run(r, on, p, cards, direct, phase = r.board?.step) {
+function forfeit(r, p) {
+  const opponents = r.players.filter((q) => q !== p && (p.team == null || q.team !== p.team))
+  check(opponents.length, 'Aucun adversaire.')
+  r.phase = 'finished'
+  r.winner = opponents.map((q) => q.name).join(' et ')
+  r.result = p.name + ' déclare forfait.'
+  r.log.push(r.result)
+}
+function finishRanking(r) {
+  const left = r.players.filter((q) => !q.place)
+  if (left.length > 1) return
+  if (left.length) left[0].place = r.order.length + 1
+  const winner = r.players[r.order[0]] ?? left[0]
+  r.phase = 'finished'
+  r.winner = winners(r, [winner])
+    .map((q) => q.name)
+    .join(' et ')
+}
+// A snapshot prevents subsequent draws from leaking into an already authorised look.
+function inspectHand(r, viewer, owner, seconds) {
+  if (owner < 0 || viewer === owner || r.board?.blind || !r.players[owner].hand.length) return
+  const now = Date.now()
+  const start = Math.max(now, r.inspections.at(-1)?.until ?? 0)
+  r.inspections.push({
+    id: ++r.reactionId,
+    viewer,
+    owner,
+    seconds,
+    until: start + seconds * 1000,
+    cards: [...r.players[owner].hand],
+  })
+}
+
+// Never send a future snapshot, nor the identities of hidden cards to other seats.
+export function inspectionView(r, me) {
+  if (r.phase !== 'playing' || r.board?.blind) return null
+  const now = Date.now()
+  const current = r.inspections?.find((entry) => entry.until > now)
+  if (!current) return null
+  const { id, viewer, owner, seconds, until, cards } = current
+  return {
+    id,
+    viewer,
+    owner,
+    seconds,
+    remaining: until - now,
+    count: cards.length,
+    ...(me === viewer ? { cards } : {}),
+  }
+}
+
+function run(r, on, p, cards, direct, phase = r.board?.step, previous) {
   const i = r.players.indexOf(p),
-    flow = { again: false, skip: 0 }
+    flow = {
+      again: false,
+      skip: 0,
+      from: on === 'play' && r.cfg.interrupt === 'origin' ? r.lastPlay?.origin : undefined,
+    }
   const rules = direct ? [{ on, when: [], then: [direct] }] : r.cfg.rules
   const eligible = (rule) =>
-    !rule.off && rule.on === on && (!rule.phase || rule.phase === phase) && matches(rule, r, p, cards)
+    !rule.off &&
+    rule.on === on &&
+    (!rule.phase || rule.phase === phase) &&
+    matches(rule, r, p, cards, previous)
   // Universal conditions observe the same event, before any effects mutate the table.
   const globals = rules.filter((rule) => rule.scope === 'global' && eligible(rule))
   const ordered = rules.filter((rule) => rule.scope !== 'global')
   for (const rule of [...globals, ...ordered]) {
     if (rule.scope !== 'global' && !eligible(rule)) continue
     if (!direct) r.trace.push(rule.name)
-    for (const { op, value } of rule.then) {
+    for (const step of rule.then) {
+      const { op, value } = step
       switch (op) {
+        case 'forfeit':
+          forfeit(r, p)
+          break
+        case 'matchNext':
+          if (r.pile.length) r.matchOnly = true
+          break
         case 'skip':
           flow.skip++
           break
@@ -277,8 +419,28 @@ function run(r, on, p, cards, direct, phase = r.board?.step) {
           flow.again = true
           r.turn = i
           break
+        case 'stackDraw':
+          flow.stack = {
+            id: ++r.reactionId,
+            total: (r.debt?.total || 0) + value,
+            replies: step.same ? [cards[0].actionId, ...step.replies] : [...step.replies],
+            optional: step.optional,
+            keep: step.keep,
+            ...(step.dispute ? { dispute: step.dispute, actor: i, value } : {}),
+          }
+          break
+        case 'peek': {
+          const owner =
+            on === 'dispute'
+              ? i === r.debt.actor
+                ? r.debt.target
+                : r.debt.actor
+              : nextIndex(r, i, step.target === 'previous' ? -r.direction : r.direction)
+          inspectHand(r, i, owner, value)
+          break
+        }
         case 'nextDraw':
-          draw(r, r.players[nextIndex(r, i)], value)
+          draw(r, r.players[nextIndex(r, flow.from ?? i)], value)
           break
         case 'selfDraw':
           draw(r, p, value)
@@ -291,6 +453,7 @@ function run(r, on, p, cards, direct, phase = r.board?.step) {
           clearTable(r)
           r.lead = null
           r.skips = []
+          r.passed = []
           break
         case 'trick':
           if (r.pile.length) {
@@ -323,17 +486,7 @@ function run(r, on, p, cards, direct, phase = r.board?.step) {
           r.order.push(i)
           p.place = r.order.length
           r.log.push(p.name + ' termine à la place ' + p.place + '.')
-          const left = r.players.filter((q) => !q.place)
-          if (left.length <= 1) {
-            if (left.length) left[0].place = r.players.length
-            r.phase = 'finished'
-            r.winner = winners(r, [r.players[r.order[0]]])
-              .map((q) => q.name)
-              .join(' et ')
-          } else if (r.lead === i) {
-            // A departing leader can still be beaten until everyone has passed.
-            r.lead = null
-          }
+          finishRanking(r)
           break
         }
         case 'teams': {
@@ -366,7 +519,7 @@ function run(r, on, p, cards, direct, phase = r.board?.step) {
           break
         default:
           runSteps(r, p, [{ op, value }], cards, 0, shuffle, () => check(false))
-          if (['next', 'nextHand', 'first', 'front', 'previous'].includes(op)) flow.again = true
+          if (['next', 'nextHand', 'first', 'front', 'previous'].includes(op)) flow.moved = true
       }
       if (r.phase === 'finished') return flow
     }
@@ -375,9 +528,45 @@ function run(r, on, p, cards, direct, phase = r.board?.step) {
   return flow
 }
 function finishTurn(r, i, flow) {
-  if (r.phase !== 'playing' || !r.cfg.turns || (flow.again && !r.players[i].place)) return
-  advance(r, i)
-  for (let n = 0; n < flow.skip; n++) advance(r, r.turn)
+  if (r.phase !== 'playing' || !r.cfg.turns) return
+  if (flow.stack) {
+    const target = nextIndex(r, flow.from ?? i)
+    check(target >= 0, 'Personne ne peut recevoir la pénalité.')
+    r.turn = target
+    r.debt = { ...flow.stack, target }
+    closeReply(r)
+    if (!r.debt.replies.length && !r.debt.dispute) payDebt(r, true)
+    else r.log.push(r.players[target].name + ' doit répondre ou piocher ' + r.debt.total + ' cartes.')
+    return
+  }
+  if (flow.again && !r.players[i].place) {
+    closeReply(r)
+    return
+  }
+  if (!flow.moved) advance(r, flow.from ?? i)
+  for (let n = 0; n < flow.skip && r.phase === 'playing'; n++) skipOnce(r)
+  if (r.matchOnly && r.phase === 'playing' && !matchingReply(r)) skipOnce(r)
+}
+
+// One missed turn breaks a sequence, without putting the player in the pass list.
+function skipOnce(r) {
+  const seat = r.turn
+  r.log.push(r.players[seat].name + ' saute son tour.')
+  closeReply(r)
+  advance(r, seat)
+}
+function matchingReply(r) {
+  const p = r.players[r.turn],
+    top = r.pile.at(-1)
+  const group = p.hand.filter((c) => sameFace(c, top))
+  // Conditions on the first card (e.g. suit) may exclude only some copies.
+  const max = single(r.cfg) ? 1 : group.length
+  for (let i = 0; i < group.length; i++) {
+    for (let n = 1; n <= max && i + n <= group.length; n++) {
+      if (!blocked(r, p, group.slice(i, i + n))) return true
+    }
+  }
+  return false
 }
 function resolveReserve(r) {
   const p = r.players[r.taker],
@@ -487,19 +676,243 @@ function preparation(r, p, m) {
 const weight = (c) => (c.protected ? 2 : c.type === 'trump' ? 1 : 0)
 const discardOrder = (hand) => [...hand].sort((a, b) => weight(a) - weight(b))
 
+function penalty(r, p, n) {
+  const count = draw(r, p, n)
+  if (count < n) r.log.push('Pioche épuisée · ' + count + ' sur ' + n + ' cartes distribuées.')
+}
+
+// Evaluate on the original hand and discard. Keep only the answer, outside public debt.
+function evidence(r, p, played) {
+  if (!played.actionId) return null
+  const rule = r.cfg.rules.find((rule) => !rule.off && stackId(rule) === played.actionId)
+  const dispute = rule?.then.find((s) => s.op === 'stackDraw')?.dispute
+  if (!dispute) return null
+  const top = r.pile.at(-1),
+    suit = r.color || top?.symbol
+  const others = p.hand.filter((c) => c !== played)
+  const has = (key) => {
+    switch (key) {
+      case 'suit':
+        return !!suit && others.some((c) => c.type !== 'wild' && c.symbol === suit)
+      case 'rank':
+        return others.some((c) => sameFace(c, top))
+      case 'playable':
+        return others.some((c) => !blocked(r, p, [c]))
+      case 'wild':
+        return others.some((c) => c.type === 'wild')
+      case 'action':
+        return others.some((c) => !!c.actionId)
+      case 'ordinary':
+        return others.some((c) => c.type === 'normal' && !c.actionId)
+      case 'last':
+        return p.hand.length === 1
+      case 'stacked':
+        return !!r.debt
+      default:
+        return false
+    }
+  }
+  return dispute.any ? criteriaOf(dispute).some(has) : criteriaOf(dispute).every(has)
+}
+
+function payDebt(r, automatic = false, challenged = false) {
+  const { total, target, dispute, actor, value } = r.debt
+  let { keep } = r.debt,
+    owed = total
+  if (challenged) {
+    check(dispute && typeof r.disputeProof === 'boolean', 'Cette pioche ne peut pas être contestée.')
+    const outcome = r.disputeProof ? dispute.success : dispute.failure
+    keep = outcome.keep
+    r.verdict = r.disputeProof ? 'Contestation justifiée' : 'Contestation refusée'
+    r.log.push(r.verdict + '.')
+    // Run the same immediate actions as a rule, before settling the disputed draw.
+    for (const step of outcome.then ?? []) {
+      const seat = step.who === 'actor' ? actor : target
+      run(r, 'dispute', r.players[seat], [], step)
+    }
+    // Only the most recent increment is in dispute. Earlier draws are still owed.
+    if (outcome.effect === 'accept') owed += outcome.extra
+    else {
+      owed -= value
+      if (outcome.effect === 'return') penalty(r, r.players[actor], value + outcome.extra)
+    }
+  }
+  r.debt = null
+  r.disputeProof = null
+  if (!automatic) closeNotices(r)
+  closeReply(r)
+  if (owed) penalty(r, r.players[target], owed)
+  if (keep && !owed) return
+  if (keep && legalPlay(r, r.players[target])) r.pickState = { paid: true }
+  else if (keep) advance(r, target)
+  else skipOnce(r)
+}
+
+// One draw event per card. A forced draw never enters this loop.
+function voluntaryDraw(r, p, i) {
+  const d = r.cfg.drawPolicy
+  check(canDraw(r, p), 'Tu ne peux pas piocher maintenant.')
+  closeNotices(r)
+  closeReply(r)
+  r.trace = []
+  const pick = (r.pickState ??= { count: 0 })
+  let flow
+  // Other draw rules can replenish the stock. Bound one automatic sequence to
+  // the cards available at its start, even with unlimited manual draws.
+  let remaining = r.stock.length + (r.cfg.recycle ? r.used.length : 0)
+  do {
+    if (!draw(r, p, 1, pick)) break
+    pick.count++
+    flow = run(r, 'draw', p, [], null, r.board?.step)
+    if (r.phase !== 'playing') return
+  } while (d.after === 'until' && --remaining > 0 && canDraw(r, p))
+  if (d.after !== 'end' && (legalPlay(r, p) || canDraw(r, p))) return
+  r.pickState = null
+  finishTurn(r, i, flow)
+}
+
+function closeNotices(r) {
+  r.notices = r.notices.filter((n) => n.until)
+}
+function openNotice(r, p, i, before, armed) {
+  const a = r.cfg.announcement
+  if (!a || r.phase !== 'playing' || before <= a.count || p.hand.length !== a.count || p.place) return
+  const now = Date.now()
+  r.notices.push({
+    id: ++r.reactionId,
+    seat: i,
+    said: armed === true,
+    opened: now,
+    until: a.seconds ? now + a.seconds * 1000 : 0,
+  })
+  if (armed === true) r.log.push(p.name + ' annonce « ' + a.label + ' ».')
+}
+
+function react(r, p, i, m) {
+  const n = r.notices.find((v) => v.id === m.reaction),
+    a = r.cfg.announcement
+  check(n && n.id === m.reaction && (!n.until || n.until > Date.now()), 'Cette annonce est terminée.')
+  const target = r.players[n.seat]
+  check(mayReport(r, i, n), 'Signalement indisponible.')
+  if (n.said) {
+    check(m.confirmed === true && a.falsePenalty > 0, 'Cette personne a déjà annoncé.')
+    n.challenged = true
+    r.log.push(p.name + ' a signalé à tort.')
+    penalty(r, p, a.falsePenalty)
+  } else {
+    r.notices = r.notices.filter((v) => v.id !== n.id)
+    r.log.push(p.name + ' signale l’oubli de ' + target.name + '.')
+    penalty(r, target, a.penalty)
+  }
+}
+
+// Timers are owned by the host (server or local sandbox), never by a remote client.
+export function nextReaction(r, localSeat) {
+  if (r.phase !== 'playing') return
+  const now = Date.now()
+  const deadline = r.inspections?.[0]?.until
+  let wake =
+    deadline === undefined
+      ? undefined
+      : {
+          displayOnly: true,
+          delay: Math.max(0, deadline - now),
+          fire() {
+            r.inspections = r.inspections.filter((entry) => entry.until > Date.now())
+          },
+        }
+  for (const n of r.notices) {
+    const bot = n.said
+      ? -1
+      : r.players.findIndex(
+          (p, i) => (p.bot || (localSeat !== undefined && i !== localSeat)) && mayReport(r, i, n),
+        )
+    const reportAt = n.opened + 2600
+    const report = bot >= 0 && (!n.until || reportAt < n.until)
+    if (!report && !n.until) continue
+    const delay = Math.max(0, (report ? reportAt : n.until) - now)
+    if (wake && wake.delay <= delay) continue
+    wake = {
+      delay,
+      fire() {
+        if (!r.notices.includes(n) || r.phase !== 'playing') return
+        if (n.until && n.until <= Date.now())
+          r.notices = r.notices.filter((v) => !v.until || v.until > Date.now())
+        else if (report && !n.said && mayReport(r, bot, n))
+          act(r, r.players[bot], { action: 'report', reaction: n.id })
+      },
+    }
+  }
+  return wake
+}
+
 export function act(r, p, m) {
-  if (!r.board) return perform(r, p, m)
   const i = r.players.indexOf(p)
   check(i >= 0)
-  return transaction(r, (draft) => perform(draft, draft.players[i], m))
+  const execute = (draft) => {
+    perform(draft, draft.players[i], m)
+    if (draft.phase !== 'playing') {
+      draft.notices = []
+      draft.inspections = []
+      draft.debt = draft.pickState = draft.disputeProof = null
+    } else if (draft.cfg.announcement) {
+      draft.notices = draft.notices.filter(
+        (n) =>
+          draft.players[n.seat].hand.length === draft.cfg.announcement.count &&
+          !draft.players[n.seat].place &&
+          (!n.until || n.until > Date.now()),
+      )
+    }
+  }
+  if (
+    r.board ||
+    r.debt ||
+    r.cfg.drawPolicy ||
+    r.cfg.announcement ||
+    r.cfg.rules.some((v) => v.then.some((t) => t.op === 'stackDraw'))
+  )
+    return transaction(r, execute)
+  execute(r)
 }
 function perform(r, p, m) {
   check(r.phase === 'playing', 'La manche est terminée.')
   const { action, ids, amount } = m,
     i = r.players.indexOf(p),
     { cfg } = r
-  check(i >= 0 && !p.place)
+  check(i >= 0 && !p.place && !r.board?.folded.includes(i))
+  check(action !== 'announce', 'L’annonce doit être préparée avant la pose.')
+  if (action === 'report') return react(r, p, i, m)
   if (r.stage !== 'play') return preparation(r, p, m)
+  r.verdict = null
+  if (r.debt) {
+    check(i === r.debt.target && m.reaction === r.debt.id, 'Cette pénalité n’est plus disponible.')
+    if (action === 'dispute') return payDebt(r, false, true)
+    if (action === 'pay') {
+      check(canPay(r, p), 'Tu dois répondre à la pénalité.')
+      return payDebt(r)
+    }
+    check(action === 'play', 'Réponds au cumul ou pioche.')
+  }
+  if (action === 'finish') {
+    check(i === r.turn && (r.pickState || stranded(r, p)), 'Fin de tour impossible.')
+    if (
+      !r.pickState &&
+      r.players.every(
+        (player, index) =>
+          player.place || r.skips.includes(index) || stranded({ ...r, turn: index }, player),
+      )
+    ) {
+      r.phase = 'finished'
+      r.result = 'Pioche épuisée · aucune pose possible.'
+      return
+    }
+    r.pickState = null
+    closeNotices(r)
+    closeReply(r)
+    advance(r, i)
+    return
+  }
+  if (r.pickState) check(i === r.turn && ['play', 'draw'].includes(action), 'Joue ou termine ton tour.')
   if (r.board && (m.action === 'move' || !normal(r))) return moveBoard(r, p, m, shuffle, run)
   if (action === 'bet' || action === 'collect') {
     check(cfg.tokens)
@@ -525,46 +938,89 @@ function perform(r, p, m) {
     run(r, 'collect', p, [])
     return
   }
-  check(!cfg.turns || r.turn === i, 'Attends ton tour.')
-  let cards = []
+  const cutting = cfg.turns && r.turn !== i
+  check(!cutting || action === 'play', 'Attends ton tour.')
+  const before = p.hand.length
+  const top = r.pile.at(-1),
+    priorSuit = r.color || top?.symbol
+  let cards = [],
+    previous
   if (action === 'play') {
     check(Array.isArray(ids) && ids.length)
     cards = p.hand.filter((c) => ids.includes(c.id))
     check(cards.length === ids.length, 'Sélection invalide.')
+    check(!cutting || (cards.length === 1 && canInterrupt(r, i, cards[0])), 'Attends ton tour.')
     const reason = blocked(r, p, cards)
     check(!reason, reason)
+    r.disputeProof = evidence(r, p, cards[0])
+    r.pickState = null
+    closeNotices(r)
     p.hand = p.hand.filter((c) => !ids.includes(c.id))
+    const origin = cutting ? r.lastPlay.origin : i
+    if (cutting) r.turn = i
+    if (r.lastPlay) previous = r.pile.at(-1)
     if (cfg.replace) clearTable(r)
+    r.passed = []
+    r.lastPlay = { origin, actor: i, count: cards.length }
     r.pile.push(...cards.map((c) => ({ ...c, owner: i })))
-    if (cfg.pass === 'round') r.lead = i
+    if (cfg.pass === 'round' || (cfg.pass === 'turn' && cfg.replace)) r.lead = i
     r.log.push(
       p.name +
-        ' joue ' +
+        (cutting ? ' coupe avec ' : ' joue ') +
         cards.map((c) => c.value + (cfg.colors && c.symbol ? ' ' : '') + c.symbol).join(' ') +
         '.',
     )
   } else if (action === 'pass') {
-    check(cfg.turns && (cfg.pass === 'turn' || (cfg.pass === 'round' && r.pile.length)))
-    if (cfg.pass === 'round') r.skips.push(i)
-    r.log.push(p.name + ' passe.')
+    check(canPass(r), 'Impossible de passer.')
+    closeNotices(r)
+    closeReply(r)
+    if (cfg.pass === 'forfeit') return forfeit(r, p)
+    if (cfg.pass === 'hand') {
+      p.place = r.players.filter((q) => !q.folded).length
+      p.folded = true
+      r.log.push(p.name + ' se couche pour la manche.')
+      finishRanking(r)
+      if (r.phase === 'finished') return
+    } else {
+      if (cfg.pass === 'round') r.skips.push(i)
+      if (cfg.pass === 'turn' && cfg.replace && r.pile.length && !r.passed.includes(i)) r.passed.push(i)
+      r.log.push(p.name + ' passe.')
+    }
   } else if (action === 'draw') {
-    check(cfg.draw)
+    if (cfg.drawPolicy) return voluntaryDraw(r, p, i)
+    check(cfg.draw && !r.matchOnly)
+    closeNotices(r)
     if (!draw(r, p, 1)) {
       check(cfg.recycle, 'Pioche vide.')
       r.phase = 'finished'
       r.result = 'Pioche épuisée.'
       return
     }
+    closeReply(r)
   } else check(false)
   r.trace = []
-  const flow = run(r, action, p, cards)
+  const flow = run(r, action, p, cards, null, r.board?.step, previous)
+  if (action === 'play') {
+    check(!r.debt || flow.stack || r.phase === 'finished', 'Cette réponse ne déclenche pas le cumul.')
+    r.debt = null
+    if (!flow.stack?.dispute) r.disputeProof = null
+    else {
+      const keys = criteriaOf(flow.stack.dispute)
+      if (keys.includes('suit')) flow.stack.reference = priorSuit
+      if (keys.includes('rank')) {
+        flow.stack.rankReference = top?.value
+        if (!keys.includes('suit')) flow.stack.reference = top?.value
+      }
+    }
+    openNotice(r, p, i, before, m.armed)
+  }
   if (r.stage === 'color') r.flow = flow
   else finishTurn(r, i, flow)
 }
 
 export function botMove(r) {
   const p = r.players[r.turn],
-    play = (m) => act(r, p, m)
+    play = (m) => act(r, p, { ...m, armed: true, reaction: r.debt?.id })
   if (r.stage === 'bid') return play({ action: 'bid', value: r.bid === -1 ? 0 : -1 })
   if (r.stage === 'call') return play({ action: 'call', value: 0 })
   if (r.stage === 'discard')
@@ -576,6 +1032,13 @@ export function botMove(r) {
     })
   if (r.stage === 'color') return play({ action: 'color', value: items(r.cfg.suits)[0] })
   if (!normal(r)) return boardBot(r, play, randomInt)
+  if (r.debt || r.cfg.drawPolicy || r.pickState) {
+    const cards = legalPlay(r, p)
+    if (cards) return play({ action: 'play', ids: cards.map((c) => c.id) })
+    if (r.debt) return play({ action: 'pay' })
+    if (canDraw(r, p)) return play({ action: 'draw' })
+    if (r.pickState || stranded(r, p)) return play({ action: 'finish' })
+  }
   for (const c of p.hand) {
     const group = single(r.cfg) ? [c] : p.hand.filter((q) => q.value === c.value)
     if (group[0] !== c && blocked(r, p, [c]) === undefined) return play({ action: 'play', ids: [c.id] })
@@ -585,8 +1048,9 @@ export function botMove(r) {
       if (!blocked(r, p, cards)) return play({ action: 'play', ids: cards.map((x) => x.id) })
     }
   }
-  if (r.cfg.draw && (r.stock.length || r.cfg.recycle)) return play({ action: 'draw' })
-  if (r.cfg.pass === 'turn' || (r.cfg.pass === 'round' && r.pile.length)) return play({ action: 'pass' })
+  if (canDraw(r, p)) return play({ action: 'draw' })
+  if (canPass(r)) return play({ action: 'pass' })
+  if (stranded(r, p)) return play({ action: 'finish' })
   r.phase = 'finished'
   r.result = 'Aucun coup trouvé par le robot. Vérifie les conditions.'
 }

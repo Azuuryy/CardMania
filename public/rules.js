@@ -1,4 +1,11 @@
-import { definitions, addedSize, validateCards, checkUniversals } from './policy.js'
+import {
+  definitions,
+  addedSize,
+  validCopies,
+  validateCards,
+  checkUniversals,
+  validateReactions,
+} from './policy.js'
 import { emblems } from './desk.js'
 export const items = (text) => text.trim().split(/\s+/).filter(Boolean)
 import { registerEffects, validatePlan, library } from './library.js'
@@ -18,6 +25,7 @@ export const tests = {
   suit: ['Famille de la carte', 'suit'],
   wild: ['Carte joker'],
   same: ['Toutes de même valeur'],
+  repeatRank: ['Même valeur que la pose précédente, sans interruption'],
   count: ['Nombre de cartes jouées', 'n'],
   matchSuit: ['Même famille que la défausse'],
   matchRank: ['Même valeur que la défausse'],
@@ -46,8 +54,12 @@ export const tests = {
 }
 export const actions = {
   nextDraw: ['Faire piocher au suivant', 'amount'],
+  stackDraw: ['Cumuler une pénalité de pioche', 'amount'],
   selfDraw: ['Piocher pour soi', 'amount'],
+  peek: ['Voir la main d’un joueur', 'amount'],
   skip: ['Sauter un tour'],
+  matchNext: ['Imposer la même valeur au suivant, sinon sauter son tour'],
+  forfeit: ['Déclarer forfait et terminer la manche'],
   reverse: ['Inverser le sens'],
   again: ['Rejouer'],
   choose: ['Choisir une famille'],
@@ -86,9 +98,11 @@ const requiresCard = new Set([
   'teamCut',
   'teamOver',
 ])
-export const testAllowed = (on, test) => !requiresCard.has(test) || ['guard', 'play'].includes(on)
+export const testAllowed = (on, test) =>
+  test === 'repeatRank' ? on === 'play' : !requiresCard.has(test) || ['guard', 'play'].includes(on)
 export function actionAllowed(on, op) {
-  if (op === 'choose') return on === 'play'
+  if (op === 'forfeit') return on !== 'deal'
+  if (op === 'choose' || op === 'matchNext' || op === 'stackDraw') return on === 'play'
   if (['skip', 'again', 'rank'].includes(op)) return ['play', 'pass', 'draw'].includes(on)
   return true
 }
@@ -122,7 +136,57 @@ export function strongest(pile) {
     first,
   )
 }
-export function matches(rule, state, p, cards = []) {
+export const passes = {
+  none: 'Interdit',
+  turn: 'Passer un tour',
+  round: 'Passer jusqu’à la relance',
+  hand: 'Se coucher pour la manche',
+  forfeit: 'Déclarer forfait et terminer la manche',
+}
+export const interrupts = {
+  off: 'Désactivée',
+  cutter: 'Reprendre après la personne qui coupe',
+  origin: 'Reprendre après la première pose',
+}
+export const cutMatches = { face: 'Carte identique', rank: 'Même valeur ou même action' }
+export const sameFace = (a, b) =>
+  !!a && !!b && (a.actionId || b.actionId ? a.actionId === b.actionId : a.value === b.value)
+
+export function canPass(r) {
+  const { cfg, pile } = r
+  return (
+    cfg.turns &&
+    !r.debt &&
+    !r.pickState &&
+    !r.matchOnly &&
+    cfg.pass !== 'none' &&
+    (cfg.pass !== 'round' || pile.length > 0)
+  )
+}
+
+// Both the server and the scene check the same public window. Normal guards still apply.
+export function canInterrupt(r, i, card) {
+  const last = r.lastPlay,
+    top = r.pile.at(-1)
+  return !!(
+    !r.debt &&
+    !r.pickState &&
+    r.cfg.interrupt &&
+    r.cfg.interrupt !== 'off' &&
+    r.cfg.turns &&
+    r.stage === 'play' &&
+    r.phase === 'playing' &&
+    last?.count === 1 &&
+    last.actor !== i &&
+    r.turn !== i &&
+    !r.players[i].place &&
+    !r.skips?.includes(i) &&
+    !r.board?.folded.includes(i) &&
+    sameFace(card, top) &&
+    (r.cfg.cutMatch === 'rank' || (card.symbol === top.symbol && card.type === top.type))
+  )
+}
+export function matches(rule, state, p, cards = [], previous) {
   const { pile, players } = state,
     c = cards[0],
     top = pile.at(-1),
@@ -138,6 +202,8 @@ export function matches(rule, state, p, cards = []) {
           return c?.symbol === v
         case 'wild':
           return c?.type === 'wild'
+        case 'repeatRank':
+          return sameFace(c, previous) && cards.every((x) => sameFace(x, c))
         case 'same':
           return cards.every((x) => x.value === c.value)
         case 'count':
@@ -149,11 +215,11 @@ export function matches(rule, state, p, cards = []) {
         case 'atLeast':
           return !top || c?.rank >= top.rank
         case 'matchSuit':
+          if (state.debt && rule.on === 'guard' && !not) return true
           return !top || c?.symbol === (state.color || top.symbol)
         case 'matchRank':
-          return (
-            !top || (c?.actionId || top.actionId ? c?.actionId === top.actionId : c?.value === top.value)
-          )
+          if (state.debt && rule.on === 'guard' && !not) return true
+          return !top || sameFace(c, top)
         case 'follow':
           return (
             !first ||
@@ -229,6 +295,28 @@ export function matches(rule, state, p, cards = []) {
   return !rule.when.length || (rule.any ? rule.when.some(test) : rule.when.every(test))
 }
 export function blocked(state, p, cards) {
+  if (state.debt && (cards.length !== 1 || !state.debt.replies.includes(cards[0].actionId)))
+    return 'Réponds au cumul ou pioche la pénalité.'
+  if (
+    state.pickState &&
+    state.cfg.drawPolicy?.after === 'last' &&
+    !state.pickState.paid &&
+    (cards.length !== 1 || cards[0].id !== state.pickState.card)
+  )
+    return 'Joue uniquement la carte que tu viens de piocher.'
+  if (
+    cards.length !== 1 &&
+    cards.some(
+      (c) =>
+        c.actionId &&
+        state.cfg.rules.some(
+          (r) => !r.off && r.when[0]?.value === c.actionId && r.then.some((s) => s.op === 'stackDraw'),
+        ),
+    )
+  )
+    return 'Pose une seule carte pour cumuler.'
+  if (state.matchOnly && !cards.every((c) => sameFace(c, state.pile.at(-1))))
+    return 'Même valeur obligatoire · ' + state.pile.at(-1).value
   return state.cfg.rules.find(
     (r) =>
       !r.off &&
@@ -245,6 +333,77 @@ export const single = (cfg) =>
       !r.any &&
       r.when.some((c) => !c.not && c.test === 'count' && c.value === 1),
   )
+// Guard tests inspect the first card, the count and whether all values coincide.
+// Test one representative of each group shape, without enumerating every subset.
+export function legalPlay(r, p, first, exactSize) {
+  const hand = p.hand
+  const one =
+    single(r.cfg) || r.debt || (r.pickState && !r.pickState.paid && r.cfg.drawPolicy?.after === 'last')
+  const candidates = first ? [first] : hand
+  if (exactSize == null || exactSize === 1)
+    for (const c of candidates) if (!blocked(r, p, [c])) return [c]
+  if (one || hand.length < 2 || exactSize === 1) return
+  // Only count and pile size distinguish groups of the same shape. Include one
+  // unmentioned count as well, for negated and alternative guards.
+  const sizes = new Set([r.pile.length])
+  const stackIds = new Set()
+  for (const rule of r.cfg.rules) {
+    if (rule.off) continue
+    if (rule.on === 'guard')
+      for (const test of rule.when) if (test.test === 'count') sizes.add(test.value)
+    if (rule.then.some((s) => s.op === 'stackDraw')) stackIds.add(rule.when[0].value)
+  }
+  let other = 2
+  while (sizes.has(other)) other++
+  sizes.add(other)
+  const counts = exactSize == null ? sizes : [exactSize]
+  const pool = hand.filter((c) => !stackIds.has(c.actionId))
+  for (const c of candidates) {
+    if (stackIds.has(c.actionId)) continue
+    const others = pool.filter((x) => x !== c)
+    const same = others.filter((x) => x.value === c.value)
+    const diff = others.find((x) => x.value !== c.value)
+    const mixed = diff && [diff, ...others.filter((x) => x !== diff)]
+    for (const group of [same, mixed]) {
+      if (!group) continue
+      for (const size of counts) {
+        if (size < 2 || size > group.length + 1) continue
+        const cards = [c, ...group.slice(0, size - 1)]
+        if (!blocked(r, p, cards)) return cards
+      }
+    }
+  }
+}
+export function canDraw(r, p) {
+  const stock = r.stock?.length ?? r.stock
+  if (!r.cfg.draw || r.debt || r.matchOnly || r.pickState?.paid) return false
+  const d = r.cfg.drawPolicy
+  if (!d) return !!(stock || r.cfg.recycle)
+  if (!stock && !(r.cfg.recycle && (r.used?.length ?? r.recyclable))) return false
+  if (d.limit && (r.pickState?.count || 0) >= d.limit) return false
+  return d.when !== 'blocked' || !legalPlay(r, p)
+}
+// A depleted deck must never strand a player with no pass button.
+export function stranded(r, p) {
+  return (
+    !r.debt &&
+    !r.pickState &&
+    !r.matchOnly &&
+    !canPass(r) &&
+    (r.cfg.drawPolicy || r.cfg.rules.some((v) => !v.off && v.then.some((t) => t.op === 'stackDraw'))) &&
+    !canDraw(r, p) &&
+    !legalPlay(r, p)
+  )
+}
+export const canPay = (r, p) => !!r.debt && (r.debt.optional || !legalPlay(r, p))
+export function mayReport(r, i, a = r.notices?.at(-1)) {
+  if (!a || a.seat === i || r.players[i]?.place || (a.until && a.until <= Date.now())) return false
+  const team = r.players[a.seat].team
+  return (
+    (r.cfg.announcement.audience === 'others' || team == null || team !== r.players[i].team) &&
+    (!a.said || (r.cfg.announcement.falsePenalty && !a.challenged))
+  )
+}
 export function parsePoints(text) {
   const table = new Map()
   for (const entry of items(text)) {
@@ -278,7 +437,22 @@ export function validate(cfg) {
   )
   for (const k of ['turns', 'replace', 'draw', 'recycle', 'flip', 'collect', 'colors'])
     check(typeof cfg[k] === 'boolean')
-  check(['turn', 'round', 'none'].includes(cfg.pass))
+  check(typeof cfg.pass === 'string' && Object.hasOwn(passes, cfg.pass), 'Choix de passe invalide.')
+  check(
+    cfg.interrupt === undefined ||
+      (typeof cfg.interrupt === 'string' && Object.hasOwn(interrupts, cfg.interrupt)),
+    'Reprise après coupe invalide.',
+  )
+  check(
+    cfg.cutMatch === undefined ||
+      (typeof cfg.cutMatch === 'string' && Object.hasOwn(cutMatches, cfg.cutMatch)),
+    'Condition de coupe invalide.',
+  )
+  if ((cfg.interrupt && cfg.interrupt !== 'off') || ['hand', 'forfeit'].includes(cfg.pass))
+    check(
+      cfg.turns && cfg.replace && !cfg.phases?.length && cfg.min >= 2,
+      'Les coupes et retraits exigent au moins deux joueurs, le tour par tour et une pile remplacée à chaque pose, sans phases.',
+    )
   check(
     int(cfg.hand, 0, 50) &&
       int(cfg.tokens, 0, 9999) &&
@@ -289,8 +463,9 @@ export function validate(cfg) {
       int(cfg.baseScore, 0, 500),
     'Vérifie les quantités de la partie.',
   )
+  check(validCopies(cfg.copies), 'Choisis un nombre entier positif d’exemplaires par carte.')
   check(
-    values(cfg.ranks, 32) && values(cfg.suits, 8, cfg.colors ? 16 : 5) && int(cfg.copies, 1, 6),
+    values(cfg.ranks, 32) && values(cfg.suits, 8, cfg.colors ? 16 : 5),
     'Paquet · 32 valeurs et 8 familles maximum. Utilise des valeurs distinctes de 1 à 5 caractères et jusqu’à 16 pour les couleurs.',
   )
   check(arr(cfg.extras, 8))
@@ -298,7 +473,7 @@ export function validate(cfg) {
     check(
       values(g.ranks, 32) &&
         values(g.symbol, 1) &&
-        int(g.copies, 1, 6) &&
+        validCopies(g.copies) &&
         typeof g.type === 'string' &&
         Object.hasOwn(types, g.type),
       'Famille supplémentaire invalide.',
@@ -308,7 +483,10 @@ export function validate(cfg) {
     'Chaque famille doit avoir un symbole unique.',
   )
   validateCards(cfg, allRanks(cfg), check, emblems)
-  check(deckSize(cfg) <= 300, 'Limite de 300 cartes par paquet.')
+  check(
+    Number.isSafeInteger(deckSize(cfg)),
+    'Le nombre total de cartes dépasse la précision numérique disponible.',
+  )
   check(arr(cfg.auction, 8))
   for (const a of cfg.auction)
     check(
@@ -405,14 +583,27 @@ export function validate(cfg) {
             int(v, kind === 'amount' ? 1 : 0, kind === 'amount' ? 99 : 9999),
             msg + 'quantité invalide.',
           )
+        if (part.test === 'repeatRank' && !r.off)
+          check(!cfg.phases?.length, msg + 'la répétition de valeur exige des poses sans phases.')
         if (field === 'test')
           check(testAllowed(r.on, part.test), msg + 'cette condition exige une pose.')
         else {
+          if (part.op === 'peek')
+            check(
+              part.target === undefined || ['next', 'previous'].includes(part.target),
+              msg + 'cible de consultation inconnue.',
+            )
+          if (part.op === 'matchNext' && !r.off)
+            check(
+              cfg.turns && cfg.replace && !cfg.phases?.length,
+              msg + 'la valeur imposée exige une défausse remplacée à chaque tour, sans phases.',
+            )
           check(actionAllowed(r.on, part.op), msg + 'action incompatible avec cet événement.')
         }
       }
     }
   }
+  validateReactions(cfg, check, actions)
   checkUniversals(cfg.rules, check)
   validatePlan(cfg, check, deckSize)
   const mode = format(cfg),

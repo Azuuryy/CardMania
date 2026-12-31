@@ -218,11 +218,13 @@ export const presets = {
     pass: 'round',
     exchange: 2,
     notes:
-      'Pose une ou plusieurs cartes identiques en valeur. Bats la combinaison ou passe jusqu’à la relance. Vide ta main pour te classer. À la manche suivante, les extrêmes échangent leurs meilleures et leurs moins bonnes cartes.',
+      'Pose autant de cartes, de valeur égale ou supérieure. Après deux poses de même valeur, le suivant doit jouer cette valeur ou son tour saute automatiquement. Le 2 ferme le pli et donne la relance. Vide ta main pour te classer.',
     rules: [
       guard('Former un groupe de même valeur', [['same']]),
       guard('Respecter la taille du groupe', [['size']]),
-      guard('Dépasser la valeur posée', [['higher']]),
+      guard('Égaler ou dépasser la valeur posée', [['atLeast']]),
+      after('Même valeur ou tour sauté', [['repeatRank']], [['matchNext']]),
+      after('Le 2 ferme le pli', [['value', '2']], [['clear'], ['again']]),
       after('Classer les mains vides', [['left', 0]], [['rank']]),
     ],
   },
@@ -518,8 +520,10 @@ export function upgrade(key, old) {
     if (old[k] !== undefined) cfg[k] = old[k]
   if (old.mode === 'free' && old.turns) cfg.pass = 'turn'
   if (old.mode === 'climb') {
+    // Older climbing variants did not force a reply or close the pile on a two.
+    cfg.rules = cfg.rules.filter((r) => r.on === 'guard' || r.then.some((a) => a.op === 'rank'))
+    if (!old.equal) cfg.rules[2] = guard('Dépasser la valeur posée', [['higher']])
     if (old.groups === false) cfg.rules.unshift(guard('Une carte à la fois', [['count', 1]]))
-    if (old.equal) cfg.rules.find((r) => r.when[0].test === 'higher').when[0].test = 'atLeast'
   }
   if (old.mode === 'match') {
     cfg.actionCards = []

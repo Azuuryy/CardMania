@@ -5,10 +5,10 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/*.test.js",
-    "test:e2e": "node test/browser.js && node test/table.js && node test/library.js && node test/lobby.js && node test/map.js"
+    "test:e2e": "node test/browser.js && node test/table.js && node test/library.js && node test/lobby.js && node test/map.js && node test/pack.js && node test/reactions.js"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13.0"
   },
   "devDependencies": {
     "playwright": "^1.66.1",

@@ -2,8 +2,7 @@
 export const sprites = new Map()
 const system = matchMedia('(prefers-reduced-motion: reduce)')
 const modes = ['system', 'full', 'reduced']
-let mode = localStorage.getItem('motion')
-if (!modes.includes(mode)) mode = 'system'
+let mode = 'system'
 export const motion = {
   get mode() {
     return mode
@@ -17,7 +16,6 @@ export const motion = {
   set(next) {
     if (!modes.includes(next)) return
     mode = next
-    localStorage.setItem('motion', next)
     apply()
   },
 }

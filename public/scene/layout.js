@@ -41,13 +41,15 @@ export function layout({
   const felt = {
     w: Math.min(W * (narrow ? 0.92 : 0.82), 1180),
     y: feltY,
-    h: Math.max(80, (flat ? top : dockY) - feltY - (narrow || flat ? 20 : 26)),
+    h: Math.max(80, (flat ? top : dockY) - feltY - (flat ? 31 : narrow ? 39 : 49)),
   }
   const cx = W / 2
   const beside = tray && !narrow
   const below = tray && narrow
-  const cy = felt.y + felt.h * (below ? 0.31 : 0.52)
+  const cy = felt.y + felt.h * (below ? 0.31 : 0.49)
   let scale = clamp(Math.min(narrow ? 1.1 : 1.02, (felt.h * (below ? 0.44 : 0.7)) / ch), 0.4, 1.1)
+  // On short landscape screens the two portraits share the felt with the piles.
+  if (flat) scale = Math.min(scale, Math.max(0.4, (felt.h - 62) / ch))
   const need = slots ? cw * 1.14 * slots : cw * (stock ? 3 : 1.6)
   scale = Math.min(scale, (felt.w * (beside ? 0.5 : 0.84)) / need)
   const px =
@@ -87,6 +89,36 @@ export function layout({
   }
 }
 const inRow = (L, row) => Math.min(L.per, L.hand - row * L.per)
+// A temporary hand fits between the opposing seats and the local player's badge.
+export function inspectionFan(L, count) {
+  const { felt, flat, narrow, cw, cx } = L
+  const gap = flat ? 4 : 12
+  const width = Math.max(100, felt.w - (flat ? 80 : narrow ? 24 : 110))
+  const height = Math.max(56, felt.h - (flat ? 74 : narrow ? 108 : 120))
+  const centerY = felt.y + felt.h / 2 + (flat ? 2 : 15)
+  const rows = Math.max(
+    1,
+    Math.min(4, Math.ceil(count / Math.max(8, Math.floor(width / 28))), Math.floor(height / 100)),
+  )
+  const per = Math.ceil(count / rows)
+  const card = Math.min(cw * 1.12, height / (1.55 + (rows - 1) * 0.86), width / 2.5)
+  const step = Math.min(card * 0.78, (width - card) / Math.max(1, per - 1))
+  const first = centerY - (rows - 1) * card * 0.43
+  const caption = first - card * 0.7 - gap - 15
+  const at = (i) => {
+    const row = Math.floor(i / per)
+    const n = Math.min(per, count - row * per)
+    const col = (i % per) - (n - 1) / 2
+    const u = n > 1 ? (col * 2) / (n - 1) : 0
+    return {
+      x: cx + col * step,
+      y: first + row * card * 0.86 + u * u * card * 0.12,
+      r: u * 9,
+      s: card / cw,
+    }
+  }
+  return { caption, at }
+}
 export function slot(L, i) {
   const row = Math.floor(i / L.per),
     count = inRow(L, row),
@@ -122,7 +154,7 @@ export function insertion(L, x, y) {
 export function seat(L, i) {
   const n = L.players,
     k = (i - L.me + n) % n
-  if (k === 0) return { x: L.cx, y: L.H + L.ch, compact: false }
+  if (k === 0) return { x: L.cx, y: L.felt.y + L.felt.h, compact: false }
   const { felt, cx, narrow, flat } = L,
     others = n - 1
   const sides = others > 1

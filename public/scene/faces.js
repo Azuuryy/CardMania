@@ -1,5 +1,5 @@
 import { paintAt, definitions, ink as contrast } from '../policy.js'
-import { effectIcon, glyph } from '../desk.js'
+import { effectIcon, glyph, sprite } from '../desk.js'
 import { esc } from '../html.js'
 
 const ink = '#161420',
@@ -60,7 +60,7 @@ function emblem(c, cfg) {
   return {
     def,
     name: rules.find((r) => r.icon)?.icon || def?.icon || effectIcon[effect?.op] || (def ? 'zap' : ''),
-    plus: effect?.op === 'nextDraw' ? '+' + Number(effect.value) : '',
+    plus: ['stackDraw', 'nextDraw'].includes(effect?.op) ? '+' + Number(effect.value) : '',
   }
 }
 // The dark copy underneath outlines the white pictogram.
@@ -69,7 +69,7 @@ const pictogram = (name, x, y, s) =>
     ? [ink, white]
         .map(
           (col, i) =>
-            `<svg x="${x - s / 2}" y="${y - s / 2 + (i ? 0 : s * 0.04)}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="${i ? 2.6 : 6}" stroke-linecap="round" stroke-linejoin="round" overflow="visible"><use href="/icons.svg#${name}"/></svg>`,
+            `<svg x="${x - s / 2}" y="${y - s / 2 + (i ? 0 : s * 0.04)}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="${i ? 2.6 : 6}" stroke-linecap="round" stroke-linejoin="round" overflow="visible"><use href="${sprite}#${name}"/></svg>`,
         )
         .join('')
     : ''

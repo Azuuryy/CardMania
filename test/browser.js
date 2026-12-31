@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 
 const server = spawn(process.execPath, ['server.js'], {
-  env: { ...process.env, PORT: '0', HOST: '127.0.0.1' },
+  env: { ...process.env, PORT: '0', HOST: '127.0.0.1', CARDMANIA_DB: ':memory:' },
 })
 let browser
 try {
@@ -45,7 +45,6 @@ try {
     await cmd(p, 'menu')
     await p.locator('.more-menu [data-cmd=test]').click()
   }
-  const more = (p) => p.locator('.drawer summary').click()
   const addBot = async (p) => {
     await p.locator('.spot button').first().click()
     await p.locator('.pop [data-action^=bot]').click()
@@ -85,9 +84,61 @@ try {
   const shot = (p, name) => p.screenshot({ path: '.test-output/' + name + '.png', fullPage: true })
   const fit = async (p) =>
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  // Import legacy preferences without ever sending the local game library or a room seat.
+  const prefs = await page(1100, 800)
+  await wait(prefs, '[data-action=profile]')
+  const savedPrefs = (p) =>
+    p.waitForResponse(
+      (r) => r.url() === url + '/api/settings' && r.request().method() === 'PATCH' && r.status() === 204,
+    )
+  const fromServer = (p) => p.evaluate(async () => (await fetch('/api/settings')).json())
+  await prefs.evaluate(() => {
+    localStorage.profile = JSON.stringify({ name: 'Lou <b>', avatar: 4 })
+    localStorage.tableTheme = 'walnut'
+    localStorage.handOrder = 'rank'
+    localStorage.motion = 'reduced'
+    localStorage.sound = 'false'
+    localStorage.motionNotice = '1'
+    localStorage.games = '[]'
+  })
+  await Promise.all([savedPrefs(prefs), prefs.reload()])
+  assert.deepEqual(await fromServer(prefs), {
+    profile: { name: 'Lou <b>', avatar: 4 },
+    tableTheme: 'walnut',
+    handOrder: 'rank',
+    sound: false,
+    motion: 'reduced',
+    motionNotice: true,
+  })
+  assert.equal(await prefs.locator('.profile span').innerText(), 'Lou <b>')
+  await Promise.all([savedPrefs(prefs), setTheme(prefs, 'orbit')])
+  await action(prefs, 'profile')
+  await prefs.fill('dialog input[name=name]', 'Marine')
+  await Promise.all([savedPrefs(prefs), submit(prefs)])
+  await prefs.goto(url + '/?proto=club')
+  await Promise.all([savedPrefs(prefs), action(prefs, 'sort-suit')])
+  await prefs.evaluate(() => localStorage.clear())
+  await prefs.goto(url)
+  await wait(prefs, '.profile')
+  assert.equal(await prefs.locator('.profile span').innerText(), 'Marine')
+  assert.equal(await prefs.evaluate(() => localStorage.handOrder), 'suit')
+  await action(prefs, 'settings')
+  assert.equal(await prefs.locator('[name=theme]:checked').inputValue(), 'orbit')
+  assert.equal(await prefs.locator('[name=movement]:checked').inputValue(), 'reduced')
+  assert.equal(await prefs.locator('[name=sounds]').isChecked(), false)
+  await prefs.keyboard.press('Escape')
+
+  // A temporary API outage should not discard a newer local preference.
+  await prefs.route('**/api/settings', (route) => route.fulfill({ status: 503 }))
+  await Promise.all([prefs.waitForResponse((r) => r.status() === 503), setTheme(prefs, 'ember')])
+  await prefs.unroute('**/api/settings')
+  await Promise.all([savedPrefs(prefs), prefs.reload()])
+  assert.equal((await fromServer(prefs)).tableTheme, 'ember')
+  await prefs.close()
   const a = await page(1440, 960),
     b = await page(390, 844)
   await mkdir('.test-output', { recursive: true })
+  assert.deepEqual(await fromServer(a), {})
   await shot(a, 'desktop')
   await shot(b, 'mobile')
   await action(a, 'settings')
@@ -147,6 +198,7 @@ try {
   await wait(b, '.hero')
   await action(a, 'rules')
   await cmd(a, 'tab:setup')
+  await cmd(a, 'set:tokens')
   await a.fill('input[name=tokens]', '60')
   await cmd(a, 'play')
   await addBot(a)
@@ -160,11 +212,23 @@ try {
   await a.getByText('Pot · 0', { exact: false }).waitFor()
   await action(b, 'new')
   await action(b, 'pick-3')
-  await cmd(b, 'table')
+  await cmd(b, 'rename')
   await b.fill('input[name=title]', 'Un nom de jeu long et atypique')
   await cmd(b, 'tab:deck')
-  await b.fill('input[name=ranks]', 'A B C D E')
-  await b.fill('input[name=suits]', 'X Y')
+  await b.fill('[name="add:ranks"]', 'Z ')
+  while ((await b.locator('[data-list=ranks] .token').count()) > 1)
+    await b.locator('[data-list=ranks] .token').first().press('Delete')
+  await b.fill('[name="add:ranks"]', 'A B C D E ')
+  await b.locator('[data-value=Z]').press('Delete')
+  while (await b.locator('[data-cmd="suit:2"]').count()) {
+    await cmd(b, 'suit:2')
+    await cmd(b, 'suit-drop')
+  }
+  for (const [i, name] of ['X', 'Y'].entries()) {
+    await cmd(b, 'suit:' + i)
+    await b.fill('[name=suit-name]', name)
+    await b.keyboard.press('Escape')
+  }
   await shot(b, 'editor')
   await shelf(b)
   await fit(b)
@@ -200,11 +264,14 @@ try {
   await friend.close()
   await action(c, 'rules')
   await cmd(c, 'tab:contracts')
-  await c.fill('[name="prices.1.points"]', '2.5')
+  await cmd(c, 'price:V')
+  await c.fill('[name="price.points"]', '2.5')
   await cmd(c, 'play')
   await action(c, 'rules')
   await cmd(c, 'tab:contracts')
-  assert.equal(await c.locator('[name="prices.1.points"]').inputValue(), '2.5')
+  await cmd(c, 'price:V')
+  assert.equal(await c.locator('[name="price.points"]').inputValue(), '2.5')
+  await c.keyboard.press('Escape')
   await c.keyboard.press('Escape')
   await addBot(c)
   await c.locator('.seat strong').nth(1).waitFor()
@@ -245,7 +312,6 @@ try {
   await d.selectOption('[name="rules.5.when.0.test"]', 'value')
   await d.selectOption('[name="rules.5.when.0.value"]', '2')
   await d.fill('[name="rules.5.then.0.value"]', '3')
-  await more(d)
   await d.fill('[name="rules.5.name"]', 'Ma pioche')
   await cmd(d, 'more:when')
   await d.selectOption('[name="rules.5.when.1.test"]', 'clockwise')
@@ -282,34 +348,33 @@ try {
   assert.equal(await orderOf(2).getAttribute('title'), 'Sauter un tour')
   await builder.locator('[data-cmd=down]').press('Enter')
   assert.equal(await orderOf(3).getAttribute('title'), 'Sauter un tour')
-  await more(builder)
   await builder.selectOption('[name="rules.3.scope"]', 'global')
   await orderOf(3).getByText('Universelle').waitFor()
   assert.equal(await orderOf(3).locator('.rank').count(), 0)
   assert.equal(await builder.locator('[data-cmd=up]').count(), 0)
   await cmd(builder, 'tab:deck')
+  await cmd(builder, 'suit:0')
   await builder.fill('[name="palette.0"]', '#aa3322')
-  await cmd(builder, 'remove:actionCards:1')
-  await builder
-    .locator('.diagnostic')
-    .getByText(/désactivée/)
-    .waitFor()
-  await cmd(builder, 'tab:action')
-  await builder.fill('[name="draft.name"]', 'Feu')
-  await builder.fill('[name="draft.amount"]', '3')
-  await cmd(builder, 'symbol:flame')
+  await cmd(builder, 'card:1')
+  await cmd(builder, 'card-drop')
+  await builder.locator('#toast').getByText('et sa règle').waitFor()
+  await cmd(builder, 'card-add')
+  const last = (await builder.locator('.map [data-cmd^="card:"]').count()) - 1
+  await builder.fill(`[name="actionCards.${last}.name"]`, 'Feu')
+  await builder.fill('[name$="then.0.value"]', '3')
+  await cmd(builder, 'icon:flame')
   await builder.waitForTimeout(300)
   await builder.screenshot({ path: '.test-output/composer.png' })
   await builder.setViewportSize({ width: 360, height: 800 })
   await fit(builder)
   await builder.screenshot({ path: '.test-output/composer-mobile.png' })
-  await cmd(builder, 'make')
+  await builder.locator('.drawer [data-cmd^="linked:"]').click()
   await builder.locator('.map .card-rule', { hasText: 'Feu' }).waitFor()
   await builder.locator('.drawer header [data-cmd=close]').click()
   await shelf(builder)
   const saved = await builder.evaluate(() => JSON.parse(localStorage.games)[0].cfg)
   assert.equal(saved.palette[0], '#aa3322')
-  assert.equal(saved.rules[3].off, true)
+  assert.ok(!saved.rules.some((r) => r.name === 'Sauter un tour'))
   assert.ok(!saved.ranks.includes('Feu'))
   assert.equal(saved.actionCards.at(-1).icon, 'flame')
   assert.equal(saved.rules.at(-1).when[0].test, 'card')
@@ -364,6 +429,7 @@ try {
   await action(gestures, 'work')
   await cmd(gestures, 'table')
   await gestures.locator('[name=teamFormat]').selectOption('3v3')
+  await cmd(gestures, 'hands')
   await gestures.locator('[name=shareHands]').check()
   await trial(gestures)
   await wait(gestures, '.mate-hand')
@@ -450,7 +516,6 @@ try {
   await action(lab, 'new')
   await action(lab, 'pick-4')
   await cmd(lab, 'add:play')
-  await more(lab)
   await lab.fill('input[name="rules.0.name"]', 'Test vierge')
   await lab.selectOption('[name="rules.0.when.0.test"]', 'left')
   await lab.fill('[name="rules.0.when.0.value"]', '4')
@@ -491,6 +556,7 @@ try {
   assert.equal(await catalog.locator('[name="phases.0.moves.0.name"]').inputValue(), 'Retourner')
   await catalog.locator('.drawer header [data-cmd=close]').click()
   await cmd(catalog, 'tab:setup')
+  await cmd(catalog, 'set:limit')
   await catalog.fill('[name=limit]', '1')
   await trial(catalog)
   await action(catalog, 'move-flip-0')
@@ -524,7 +590,7 @@ try {
     await action(invites, 'team-1-1-2')
     await mine(friend, 1)
     await action(invites, 'rules')
-    await cmd(invites, 'table')
+    await cmd(invites, 'hands')
     await invites.locator('[name=shareHands]').check()
     await cmd(invites, 'play')
     await action(friend, 'rules')
@@ -611,9 +677,10 @@ try {
   const maker = await page(390, 840)
   await action(maker, 'new')
   await action(maker, 'pick-4')
-  await cmd(maker, 'table')
+  await cmd(maker, 'rename')
   await maker.fill('input[name=title]', 'Défi maison')
-  await maker.locator('.drawer header [data-cmd=close]').click()
+  await maker.keyboard.press('Enter')
+  assert.equal(await maker.locator('#modal-title').innerText(), 'Défi maison')
   await cmd(maker, 'starter')
   const insertStep = async (id, search = '') => {
     await cmd(maker, 'flow:add')

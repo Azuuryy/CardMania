@@ -2,20 +2,139 @@ import { limit, required, format, available } from './teams.js'
 import { ordered } from './desk.js'
 import { logo, icon, hero, tile, avatar, colors } from './art.js'
 import { presets, items, upgrade, blank } from './games.js'
+import { disputeText, consequence } from './rulemap.js'
+import { nextReaction } from './engine.js'
 import { canBot } from './rules.js'
 import { studio } from './studio.js'
-import { ruleBook, toggleCard, sandbox, styles } from './table.js'
+import { ruleBook, toggleCard, sandbox, styles, disputeExample } from './table.js'
 import { esc, btn, appended } from './html.js'
 import { mount } from './scene/scene.js'
 import { mountLobby } from './scene/lobby.js'
 import { motion } from './scene/motion.js'
-import { audio } from './scene/effects.js'
-import { pack, freeTitle, fileName } from './gamefile.js'
+import { setAudio, clickSound, cardSound } from './scene/effects.js'
+import { pack, unpack, freeTitle, fileName } from './gamefile.js'
 import { importForm, bindImport } from './importer.js'
-let ordering = localStorage.getItem('handOrder') || ''
-let style = localStorage.getItem('tableTheme') || 'club',
+
+// Keep the old browser keys as a fallback and import them once on this origin.
+function cachedSettings() {
+  const values = {}
+  for (const key of [
+    'profile',
+    'sound',
+    'music',
+    'musicVolume',
+    'effectsVolume',
+    'tableTheme',
+    'motion',
+    'motionNotice',
+    'handOrder',
+  ]) {
+    try {
+      const raw = localStorage.getItem(key)
+      if (raw === null) continue
+      const value = ['profile', 'sound', 'music', 'musicVolume', 'effectsVolume'].includes(key)
+        ? JSON.parse(raw)
+        : raw
+      if (key === 'profile') {
+        if (
+          typeof value?.name !== 'string' ||
+          !value.name.trim() ||
+          value.name.length > 18 ||
+          !Number.isInteger(value.avatar) ||
+          value.avatar < 0 ||
+          value.avatar >= colors.length
+        )
+          continue
+        values.profile = { name: value.name, avatar: value.avatar }
+      } else if (key === 'motionNotice') values.motionNotice = true
+      else if ((key === 'sound' || key === 'music') && typeof value === 'boolean') values[key] = value
+      else if (
+        ['musicVolume', 'effectsVolume'].includes(key) &&
+        Number.isInteger(value) &&
+        value >= 0 &&
+        value <= 100
+      )
+        values[key] = value
+      else if (key === 'tableTheme' && Object.hasOwn(styles, value)) values.tableTheme = value
+      else if (key === 'motion' && ['system', 'full', 'reduced'].includes(value)) values.motion = value
+      else if (key === 'handOrder' && ['', 'rank', 'suit'].includes(value)) values.handOrder = value
+    } catch {
+      // One corrupt local preference must not prevent the rest from loading.
+    }
+  }
+  return values
+}
+
+function cacheSettings(patch) {
+  for (const [key, value] of Object.entries(patch)) {
+    try {
+      localStorage.setItem(
+        key,
+        key === 'motionNotice' ? '1' : typeof value === 'string' ? value : JSON.stringify(value),
+      )
+    } catch {
+      // SQLite can still save the change when local storage is full.
+    }
+  }
+}
+
+let writes = Promise.resolve()
+function saveSettings(patch) {
+  if (!Object.keys(patch).length) return
+  Object.assign(preferences, patch)
+  cacheSettings(patch)
+  // Only retry unsent fields, so a stale tab cannot replace unrelated preferences.
+  const entries = Object.entries(patch)
+  try {
+    for (const [key, value] of entries) localStorage.setItem('pending:' + key, JSON.stringify(value))
+  } catch {}
+  writes = writes.then(async () => {
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+        keepalive: true,
+        signal: AbortSignal.timeout(5000),
+      })
+      if (!res.ok) return
+      for (const [key, value] of entries) {
+        if (localStorage.getItem('pending:' + key) === JSON.stringify(value))
+          localStorage.removeItem('pending:' + key)
+      }
+    } catch {
+      // A later visit retries the cached changes.
+    }
+  })
+}
+
+const preferences = cachedSettings()
+try {
+  const res = await fetch('/api/settings', { signal: AbortSignal.timeout(2000) })
+  if (res.ok) {
+    const remote = await res.json()
+    const unsent = {}
+    for (const [key, value] of Object.entries(preferences)) {
+      if (
+        !Object.hasOwn(remote, key) ||
+        localStorage.getItem('pending:' + key) === JSON.stringify(value)
+      )
+        unsent[key] = value
+    }
+    Object.assign(preferences, remote, unsent)
+    cacheSettings(preferences)
+    saveSettings(unsent)
+  }
+} catch {
+  // The game is also playable with just the local cache.
+}
+motion.set(preferences.motion ?? 'system')
+let ordering = preferences.handOrder || ''
+let style = preferences.tableTheme || 'club',
   practice = null,
   robotTimer = null,
+  reactionTimer = null,
+  armed = false,
   returnEditor = null
 if (!Object.hasOwn(styles, style)) style = 'club'
 const params = new URLSearchParams(location.search)
@@ -28,9 +147,17 @@ const read = (key, fallback) => JSON.parse(localStorage.getItem(key) || 'null') 
 const readGames = () =>
   read('games', []).map(({ id, key, cfg }, i) => ({ id: id || 'old-' + i, key, cfg: upgrade(key, cfg) }))
 const save = (key, v) => localStorage.setItem(key, JSON.stringify(v))
-let profile = read('profile', { name: 'Joueur' + Math.floor(100 + Math.random() * 900), avatar: 1 })
-let sound = read('sound', true),
-  scene = null,
+let profile = preferences.profile ?? {
+  name: 'Joueur' + Math.floor(100 + Math.random() * 900),
+  avatar: 1,
+}
+let mix = {
+  sound: preferences.sound ?? true,
+  music: preferences.music ?? false,
+  effectsVolume: preferences.effectsVolume ?? 75,
+  musicVolume: preferences.musicVolume ?? 30,
+}
+let scene = null,
   lobby = null,
   heard = [],
   unread = 0,
@@ -41,10 +168,9 @@ let room = null,
   selected = [],
   reconnect,
   toastTimer,
-  ctx,
   draft = '',
   pending = false
-audio.on = sound
+setAudio(mix)
 const invite = params.get('salon')
 const fields = (f) => Object.fromEntries(new FormData(f))
 const tool = (action, symbol, title) =>
@@ -62,20 +188,6 @@ function toast(message, back, label = 'Annuler') {
   if (back) notice.insertAdjacentHTML('beforeend', btn('undo', label))
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => (notice.textContent = ''), back ? 8000 : 3500)
-}
-function clickSound(high = false) {
-  if (!sound || !window.AudioContext) return
-  ctx ??= new AudioContext()
-  const tone = ctx.createOscillator(),
-    gain = ctx.createGain(),
-    t = ctx.currentTime
-  tone.frequency.setValueAtTime(high ? 740 : 400, t)
-  tone.frequency.exponentialRampToValueAtTime(high ? 900 : 160, t + 0.065)
-  gain.gain.setValueAtTime(0.035, t)
-  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.08)
-  tone.connect(gain).connect(ctx.destination)
-  tone.start()
-  tone.stop(t + 0.08)
 }
 // The list only changes once the browser has really stored it.
 function storeGames(change) {
@@ -203,7 +315,18 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !modal.open && !document.body.classList.contains('holding')) closeTable()
 })
 const screenButton = () => tool('fullscreen', 'expand', 'Plein écran')
-function preferences() {
+function showPreferences() {
+  const initial = { ...mix, tableTheme: style, motion: motion.mode }
+  const channel = (name, label, volume) => `<div class="audio-pref">
+    <label><input type="checkbox" name="${name === 'sound' ? 'sounds' : name}" ${mix[name] ? 'checked' : ''}>${label}</label>
+    <div><input type="range" min="0" max="100" step="1" name="${volume}" aria-label="Volume · ${label}" value="${mix[volume]}"><output>${mix[volume]} %</output></div>
+  </div>`
+  const readMix = (data) => ({
+    sound: !!data.sounds,
+    music: !!data.music,
+    effectsVolume: +data.effectsVolume,
+    musicVolume: +data.musicVolume,
+  })
   show(
     'Paramètres',
     `<form class="preferences">
@@ -234,23 +357,40 @@ function preferences() {
           `<label><input type="radio" name="movement" value="${v}" ${motion.mode === v ? 'checked' : ''}><span>${name}<small>${note}</small></span></label>`,
       )
       .join('')}</div></fieldset>
-    <label class="audio-pref">${icon('sound')} Effets sonores<input type="checkbox" name="sounds" ${sound ? 'checked' : ''}></label>
+    <fieldset class="audio-settings"><legend>Audio</legend>
+     ${channel('sound', 'Effets sonores', 'effectsVolume')}
+     ${channel('music', 'Musique de table', 'musicVolume')}
+     <small>Dernière donne · Jazz de bar. Active la musique pour l’écouter ici et en partie.</small>
+    </fieldset>
     ${submit('Appliquer')}
    </form>`,
-    ({ theme, movement, sounds }) => {
+    (data) => {
+      const { theme, movement } = data
       if (!Object.hasOwn(styles, theme)) return
       style = theme
-      sound = audio.on = !!sounds
+      mix = readMix(data)
+      setAudio(mix)
       motion.set(movement)
       $('.notice')?.remove()
-      save('sound', sound)
-      localStorage.setItem('tableTheme', style)
+      const changes = { ...mix, tableTheme: style, motion: motion.mode }
+      for (const key of Object.keys(changes)) if (initial[key] === changes[key]) delete changes[key]
+      saveSettings(changes)
       if (practice?.fixture) history.replaceState(null, '', '/?proto=' + style)
       modal.close()
       paintTable()
       $('header [data-action=settings]')?.focus({ preventScroll: true })
     },
   )
+  const form = modal.querySelector('.preferences')
+  form.querySelector('.audio-settings').oninput = ({ target }) => {
+    if (target.type === 'range') {
+      target.nextElementSibling.textContent = target.value + ' %'
+      if (+target.value) target.closest('.audio-pref').querySelector('[type=checkbox]').checked = true
+    }
+    setAudio(readMix(fields(form)), true)
+    if (target.name === 'effectsVolume' || target.name === 'sounds') cardSound('up')
+  }
+  modal.addEventListener('close', () => setAudio(mix), { once: true })
 }
 function header() {
   $('header').written = null
@@ -350,7 +490,7 @@ function choose(edit) {
 }
 function updateProfile(name, index = profile.avatar) {
   profile = { name: name.trim(), avatar: Number(index) }
-  save('profile', profile)
+  saveSettings({ profile })
   header()
 }
 function create(key, cfg, from) {
@@ -448,12 +588,13 @@ function editor(key, cfg, from = {}) {
   })
 }
 
-function beginPractice(key = 'prisme', cfg = presets.prisme, fixture = true) {
-  ordering = localStorage.getItem('handOrder') || ''
+function beginPractice(key = 'prisme', cfg = presets.prisme, fixture = true, trial) {
+  ordering = preferences.handOrder || ''
   clearTimeout(robotTimer)
   if (fixture) returnEditor = null
   try {
     practice = sandbox(cfg, key, fixture)
+    if (trial) disputeExample(practice.r, trial === 'justifiee')
   } catch (e) {
     return toast(e.message)
   }
@@ -502,7 +643,12 @@ function openTable() {
   const from = lobby?.leave()
   lobby = null
   openPage()
-  if (motion.mode === 'system' && motion.systemReduced && !localStorage.getItem('motionNotice'))
+  if (
+    motion.mode === 'system' &&
+    motion.systemReduced &&
+    !preferences.motionNotice &&
+    !localStorage.getItem('motionNotice')
+  )
     $('.table-page').insertAdjacentHTML(
       'beforeend',
       `<div class="notice" role="region" aria-label="Animations"><p>Ton système réduit les animations.</p>${btn('motion-full', 'Activer dans le jeu', 'main')}${btn('motion-system', 'Laisser ainsi')}</div>`,
@@ -546,6 +692,8 @@ function glide(from) {
   })
 }
 function closeScene() {
+  clearTimeout(reactionTimer)
+  armed = false
   closeTable()
   scene?.destroy()
   scene = null
@@ -566,9 +714,12 @@ function write(node, html) {
 }
 function displayPlay(fresh = false) {
   const view = practice ? practice.view() : room
+  const prompt = $('.table-page .notice')
+  if (prompt) prompt.hidden = !!(view.notices?.length || view.debt || view.inspection)
   const order = ordered(view.hand, orderFor(view)).map((c) => c.id)
   const mode = Array.isArray(ordering) ? '' : ordering
-  scene.update(view, { selected, order, mode, fresh })
+  if (fresh || view.stage !== 'play' || view.phase !== 'playing') armed = false
+  scene.update({ ...view, armed }, { selected, order, mode, fresh })
 }
 const panelOpen = () => !$('#panel')?.hidden
 function tableHeader(title, middle, end) {
@@ -627,31 +778,41 @@ const roomHeader = () =>
   )
 function renderPractice(fresh = false) {
   clearTimeout(robotTimer)
+  clearTimeout(reactionTimer)
+  const table = practice
+  const wake = nextReaction(table.r, table.view().me)
+  if (wake)
+    reactionTimer = setTimeout(() => {
+      if (practice !== table) return
+      wake.fire()
+      renderPractice()
+    }, wake.delay)
   const view = practice.view(),
     { phase, turn, cfg } = view
   openTable()
   practiceHeader()
   write($('#panel .feed'), feed(view.log))
   displayPlay(fresh)
-  if (phase === 'playing' && turn !== 0 && cfg.turns) {
+  if (phase === 'playing' && turn !== view.me && cfg.turns) {
     robotTimer = setTimeout(
       () => {
         if (!practice) return
         try {
           practice.robot()
+          armed = false
           renderPractice()
         } catch (e) {
           toast(e.message)
         }
       },
-      view.trace?.length ? 1350 : 1000,
+      view.notices.some((n) => !n.said && !n.until) ? 3000 : view.trace?.length ? 1350 : 1000,
     )
   }
 }
 function practiceMove(move) {
   try {
     practice.move(move)
-    selected = []
+    if (move.action !== 'report') selected = []
     renderPractice()
   } catch (e) {
     toast(e.message)
@@ -681,8 +842,11 @@ function renderTable(fresh, presenceOnly = false) {
   const from = openTable()
   drawPanel()
   // Chat and connection changes carry the same revision as the last move.
-  if (presenceOnly) scene.refreshSeats(room)
-  else displayPlay(fresh)
+  if (presenceOnly) {
+    const prompt = $('.table-page .notice')
+    if (prompt) prompt.hidden = !!(room.notices?.length || room.debt || room.inspection)
+    scene.refreshSeats(room)
+  } else displayPlay(fresh)
   glide(from)
 }
 function bindChat() {
@@ -765,14 +929,26 @@ function connect() {
       if (next.phase === 'playing' && next.turn === next.me && room?.turn !== next.turn) clickSound(true)
       if (!room) history.replaceState(null, '', '/?salon=' + next.code)
       const same = room?.revision === next.revision
-      if (next.phase === 'playing' && room?.phase !== 'playing')
-        ordering = localStorage.getItem('handOrder') || ''
+      if (next.phase === 'playing' && room?.phase !== 'playing') ordering = preferences.handOrder || ''
+      // A report or timeout can advance the revision during another
+      // player's selection without changing the move they are preparing.
+      const noticeOnly =
+        room?.notices?.length &&
+        next.phase === 'playing' &&
+        room.turn === next.turn &&
+        room.debt?.id === next.debt?.id &&
+        room.pile.at(-1)?.id === next.pile.at(-1)?.id &&
+        JSON.stringify(room.notices) !== JSON.stringify(next.notices) &&
+        room.hand.length === next.hand.length &&
+        selected.every((id) => next.hand.some((c) => c.id === id))
       room = next
-      if (!same)
+      if (!same && !noticeOnly) {
+        armed = false
         selected =
           next.phase === 'playing' && !next.cfg.turns && next.cfg.phases?.length
             ? selected.filter((id) => next.hand.some((c) => c.id === id))
             : []
+      }
       if (same && scene && next.phase !== 'lobby') renderTable(false, true)
       else renderRoom(fresh)
     }
@@ -786,8 +962,16 @@ function send(msg) {
   if (msg.op === 'config') pending = JSON.stringify(msg.cfg)
   ws.send(JSON.stringify({ ...msg, revision: room?.revision }))
 }
-const act = (action, extra = {}) =>
-  practice ? practiceMove({ action, ...extra }) : send({ op: 'act', action, ...extra })
+function act(action, extra = {}) {
+  const view = practice ? practice.view() : room
+  const move = { action, ...extra }
+  if (action === 'play') {
+    if (armed && view.hand.length - extra.ids.length === view.cfg.announcement?.count) move.armed = true
+    if (view.debt) move.reaction = view.debt.id
+  }
+  if (action !== 'report') armed = false
+  return practice ? practiceMove(move) : send({ op: 'act', ...move })
+}
 const isHost = () => room.players[room.me].host
 document.addEventListener('change', ({ target: el }) => {
   if (room?.phase !== 'lobby') return
@@ -815,7 +999,7 @@ function confirmAction(title, text, label, fn) {
 document.addEventListener('click', async (e) => {
   const button = e.target.closest('button, .color-pick')
   if (!button) return
-  clickSound()
+  if (!button.closest('.scene')) clickSound()
   const a = button.dataset.action
   if (!a) return
   const [op, n] = a.split('-'),
@@ -825,8 +1009,8 @@ document.addEventListener('click', async (e) => {
     case 'panel':
       return togglePanel()
     case 'motion':
-      localStorage.setItem('motionNotice', '1')
       motion.set(n)
+      saveSettings({ motionNotice: true, motion: motion.mode })
       return $('.notice').remove()
     case 'fullscreen':
       return expandTable()
@@ -836,10 +1020,62 @@ document.addEventListener('click', async (e) => {
       return act('move', { command: n, slot: Number(a.split('-')[2]), ids: selected })
     case 'compare':
       return beginPractice()
+    case 'arm':
+      armed = !armed
+      return displayPlay()
+    case 'finish':
+      return act('finish')
+    case 'report':
+    case 'pay':
+      return act(op, { reaction: i })
+    case 'dispute': {
+      const debt = state.debt
+      if (!debt?.dispute || debt.id !== i || debt.target !== state.me) return
+      const { dispute, value, total } = debt
+      const revision = state.revision
+      return confirmAction(
+        'Contester la pioche de ' + value + ' ?',
+        'Est-ce que ' +
+          esc(state.players[debt.actor].name) +
+          ' avait ' +
+          esc(disputeText(state.cfg, dispute, debt)) +
+          ' avant la pose ?' +
+          '<br><br><b>Si oui</b> · ' +
+          esc(consequence(dispute.success, value, total)) +
+          '<br><br><b>Sinon</b> · ' +
+          esc(consequence(dispute.failure, value, total)),
+        'Confirmer la contestation',
+        () => {
+          const latest = practice ? practice.view() : room
+          if (latest?.debt?.id !== i || latest.revision !== revision || latest.code !== state.code)
+            return toast('Cette contestation a expiré.')
+          act('dispute', { reaction: i })
+        },
+      )
+    }
+    case 'challenge': {
+      const current = state.notices.find((n) => n.id === i)
+      if (!current?.said || current.id !== i) return
+      const revision = state.revision
+      return confirmAction(
+        'Confirmer le signalement ?',
+        esc(state.players[current.seat].name) +
+          ' a déjà annoncé. Tu risques de piocher ' +
+          state.cfg.announcement.falsePenalty +
+          ' carte(s).',
+        'Signaler quand même',
+        () => {
+          const latest = practice ? practice.view() : room
+          if (!latest?.notices.some((n) => n.id === i) || revision !== latest.revision)
+            return toast('Ce signalement a expiré.')
+          act('report', { reaction: i, confirmed: true })
+        },
+      )
+    }
     case 'shoe':
-      return act('draw')
+      return state.debt ? act('pay', { reaction: state.debt.id }) : act('draw')
     case 'settings':
-      return preferences()
+      return showPreferences()
     case 'book':
       return show(esc(state.cfg.title), ruleBook(state.cfg))
     case 'work':
@@ -881,7 +1117,7 @@ document.addEventListener('click', async (e) => {
     case 'help':
       return show(
         'Comment jouer ?',
-        `<p>Crée un salon et copie le lien pour tes amis. L’hôte peut choisir ou changer le jeu tant que la partie n’a pas commencé. Ils peuvent aussi saisir le code à six caractères.</p><p>Utilise le filtre « Avec robots » pour jouer seul. Les commandes changent selon le jeu. Glisse une carte pour ranger ta main ou dépose-la sur la table pour jouer. Si elle est sélectionnée, les autres cartes sélectionnées la suivent. Au Kems et au Speed, vise une carte au centre. Tu peux aussi cliquer puis utiliser les boutons.</p><p>Dans le salon, clique sur une place libre pour t’y asseoir ou, si tu es l’hôte, pour ajouter un robot. L’hôte clique sur un joueur pour le déplacer ou le retirer. Les formats d’équipes et la consultation des mains entre coéquipiers se règlent dans « Règles », zone « Autour de la table ».</p><p>Pour créer une carte action, ouvre « Créer un jeu », sélectionne un modèle puis « Cartes » et « Carte action ». Nomme la carte, choisis son effet et son pictogramme. Dans « Cartes », tu peux régler la palette. La règle créée apparaît sur la carte des règles.</p><p>« Enregistrer » garde le jeu dans « Mes jeux », sur ce navigateur. Exporte-le en fichier ou en texte pour le donner à quelqu’un ou le retrouver ailleurs. Les salons sont temporaires. Après une coupure, tu as une minute pour revenir.</p>`,
+        `<p>Crée un salon et copie le lien pour tes amis. L’hôte peut choisir ou changer le jeu tant que la partie n’a pas commencé. Ils peuvent aussi saisir le code à six caractères.</p><p>Utilise le filtre « Avec robots » pour jouer seul. Les commandes changent selon le jeu. Glisse une carte pour ranger ta main ou dépose-la sur la table pour jouer. Si elle est sélectionnée, les autres cartes sélectionnées la suivent. Au Kems et au Speed, vise une carte au centre. Tu peux aussi cliquer puis utiliser les boutons.</p><p>Dans le salon, clique sur une place libre pour t’y asseoir ou, si tu es l’hôte, pour ajouter un robot. L’hôte clique sur un joueur pour le déplacer ou le retirer. Dans « Règles », choisis les formats d’équipes dans « Autour de la table » et la visibilité des mains dans « Règles de table ».</p><p>Dans l’atelier, clique sur le titre en haut pour renommer le jeu. « Cartes » montre le paquet : tape une valeur puis Entrée pour l’ajouter, glisse sa case pour changer sa force, clique sur une couleur pour changer son nom ou sa teinte. « Carte action » crée une carte avec son effet et son pictogramme. « Partie » montre la table au début de la manche et « Contrats » les points et les enchères.</p><p>« Enregistrer » garde le jeu dans « Mes jeux », sur ce navigateur. Exporte-le en fichier ou en texte pour le donner à quelqu’un ou le retrouver ailleurs. Les salons sont temporaires. Après une coupure, tu as une minute pour revenir.</p>`,
       )
     case 'new':
       return choose(true)
@@ -976,7 +1212,7 @@ document.addEventListener('click', async (e) => {
       )
     case 'start':
       if (practice) {
-        ordering = localStorage.getItem('handOrder') || ''
+        ordering = preferences.handOrder || ''
         practice.restart()
         selected = []
         return renderPractice(true)
@@ -992,8 +1228,9 @@ document.addEventListener('click', async (e) => {
       return send({ op, index, team, swap })
     }
     case 'sort':
+      cardSound('slide')
       ordering = ordering === n ? '' : n
-      localStorage.setItem('handOrder', ordering)
+      saveSettings({ handOrder: ordering })
       return displayPlay()
     case 'bet':
       return show(
@@ -1007,9 +1244,21 @@ document.addEventListener('click', async (e) => {
     case 'play':
     case 'discard':
       return act(op, { ids: selected })
+    case 'pass':
+      if (state.cfg.pass === 'forfeit' || state.cfg.pass === 'hand') {
+        const ff = state.cfg.pass === 'forfeit'
+        return confirmAction(
+          ff ? 'Déclarer forfait ?' : 'Se coucher ?',
+          ff
+            ? 'La manche prendra fin et les adversaires gagneront.'
+            : 'Tu ne joueras plus avant la prochaine distribution.',
+          ff ? 'Déclarer forfait' : 'Se coucher',
+          () => act('pass'),
+        )
+      }
+      return act('pass')
     case 'collect':
     case 'draw':
-    case 'pass':
     case 'trick':
       return act(op)
   }
@@ -1018,7 +1267,19 @@ home()
 connect()
 if (!sessionStorage.getItem('seat')) {
   if (invite) join(invite)
-  else if (Object.hasOwn(styles, prototype)) {
+  else if (params.get('exemple') === 'reactions') {
+    try {
+      const { key, cfg } = unpack(await (await fetch('/reactions.json')).text())
+      if (!room && !modal.open) {
+        const trial = params.get('contestation')
+        if (['justifiee', 'refusee'].includes(trial)) beginPractice(key, cfg, false, trial)
+        else if (params.has('jouer')) beginPractice(key, cfg, false)
+        else editor(key, cfg)
+      }
+    } catch {
+      toast('Exemple indisponible sur ce serveur.')
+    }
+  } else if (Object.hasOwn(styles, prototype)) {
     style = prototype
     beginPractice()
     if (params.has('atelier'))

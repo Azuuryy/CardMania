@@ -1,15 +1,28 @@
 import { commands } from '../formats.js'
 import { inputOf, normal } from '../library.js'
-import { blocked } from '../rules.js'
+import { blocked, canInterrupt } from '../rules.js'
 import { hit, insertion, place } from './layout.js'
 import { sprites, hooks } from './motion.js'
-import { tone } from './effects.js'
+import { cardSound } from './effects.js'
 
 // What dropping these cards on the felt means. `slot` is set when they land on a card of the centre.
 export function resolveDrop(r, ids, slot) {
   const { me, players, cfg, hand, stage } = r,
     p = players[me]
-  if (r.phase !== 'playing' || p.place || (cfg.turns && r.turn !== me))
+  if (
+    r.phase !== 'playing' ||
+    p.place ||
+    (cfg.turns &&
+      r.turn !== me &&
+      !(
+        ids.length === 1 &&
+        canInterrupt(
+          r,
+          me,
+          hand.find((c) => c.id === ids[0]),
+        )
+      ))
+  )
     return { error: 'Attends ton tour.' }
   const cards = hand.filter((c) => ids.includes(c.id))
   if (cards.length !== ids.length) return { error: 'Ta main a changé.' }
@@ -105,6 +118,7 @@ export function bind(root, state, { place: placeHand, choose, drop, sort }) {
       const id = control(e.target) ? null : (at(p) ?? null)
       if (id !== state.hover) {
         state.hover = id
+        if (id != null) cardSound('hover')
         root.style.cursor = id == null ? '' : 'grab'
         placeHand()
       }
@@ -117,13 +131,14 @@ export function bind(root, state, { place: placeHand, choose, drop, sort }) {
         const id = state.order[hit(L, p.x, p.y, true)]
         if (id != null && id !== press.id) {
           press.id = state.hover = id
-          tone(300, 330, 0.025, 0.015)
+          cardSound('hover')
           placeHand()
         }
         return
       }
       if (Math.hypot(p.x - press.x, p.y - press.y) < 7) return
       press.drag = true
+      cardSound('up')
       root.classList.add('dragging')
       document.body.classList.add('holding')
     }
@@ -132,13 +147,14 @@ export function bind(root, state, { place: placeHand, choose, drop, sort }) {
     s.held = true
     s.sway = false
     s.to = { x: p.x, y: p.y - (press.touch ? L.ch * 0.35 : 0), r: 0, s: 1.12, f: 0 }
-    root.classList.toggle('dropping', over(p) && state.m.mine)
+    root.classList.toggle('dropping', over(p) && state.m.playable)
     if (!over(p) && p.x < L.W) {
       const to = insertion(L, p.x, p.y),
         from = state.order.indexOf(press.id)
       if (to !== from) {
         state.order.splice(from, 1)
         state.order.splice(to, 0, press.id)
+        cardSound('slide')
         placeHand()
       }
     }
@@ -158,6 +174,7 @@ export function bind(root, state, { place: placeHand, choose, drop, sort }) {
       return drop(press.id, ids, resolveDrop(state.view, ids, slotAt(p)))
     }
     if (s) s.el.dataset.flight = 'return'
+    cardSound('down')
     if (press.order.some((id, i) => id !== state.order[i])) sort([...state.order])
     else placeHand()
   }
@@ -179,6 +196,7 @@ export function bind(root, state, { place: placeHand, choose, drop, sort }) {
       const order = [...state.order]
       order.splice(from, 1)
       order.splice(to, 0, id)
+      cardSound('slide')
       sort(order)
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
@@ -199,6 +217,7 @@ export function bind(root, state, { place: placeHand, choose, drop, sort }) {
   function focusin(e) {
     if (!e.target.matches(':focus-visible')) return
     state.focus = idOf(e.target)
+    if (state.focus != null) cardSound('hover')
     placeHand()
   }
   function focusout() {

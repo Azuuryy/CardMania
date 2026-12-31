@@ -9,14 +9,17 @@ import {
   spaces,
 } from './public/teams.js'
 import { canBot } from './public/rules.js'
+import { nextReaction, inspectionView } from './public/engine.js'
 import { callOptions } from './game.js'
 import { createServer } from 'node:http'
+import { openSettings } from './settings.js'
 import { randomInt, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { WebSocketServer, WebSocket } from 'ws'
 import { check, clean, settings, deal, act, botMove } from './game.js'
 
 const files = {
+  '/reactions.json': ['public/reactions.json', 'application/json'],
   '/html.js': ['public/html.js', 'text/javascript'],
   '/scene.css': ['public/scene.css', 'text/css'],
   '/scene/layout.js': ['public/scene/layout.js', 'text/javascript'],
@@ -25,12 +28,19 @@ const files = {
   '/scene/scene.js': ['public/scene/scene.js', 'text/javascript'],
   '/scene/center.js': ['public/scene/center.js', 'text/javascript'],
   '/scene/input.js': ['public/scene/input.js', 'text/javascript'],
+  '/audio/cards.wav': ['public/audio/cards.wav', 'audio/wav'],
+  '/audio/derniere-donne.mp3': ['public/audio/derniere-donne.mp3', 'audio/mpeg'],
   '/scene/effects.js': ['public/scene/effects.js', 'text/javascript'],
   '/gamefile.js': ['public/gamefile.js', 'text/javascript'],
   '/importer.js': ['public/importer.js', 'text/javascript'],
   '/lobby.css': ['public/lobby.css', 'text/css'],
   '/map.css': ['public/map.css', 'text/css'],
   '/rulemap.js': ['public/rulemap.js', 'text/javascript'],
+  '/pack.css': ['public/pack.css', 'text/css'],
+  '/pack.js': ['public/pack.js', 'text/javascript'],
+  '/packview.js': ['public/packview.js', 'text/javascript'],
+  '/toolbar.js': ['public/toolbar.js', 'text/javascript'],
+  '/tokens.js': ['public/tokens.js', 'text/javascript'],
   '/mapview.js': ['public/mapview.js', 'text/javascript'],
   '/scene/lobby.js': ['public/scene/lobby.js', 'text/javascript'],
   '/teams.js': ['public/teams.js', 'text/javascript'],
@@ -60,8 +70,10 @@ const files = {
     'font/woff2',
   ],
 }
+const preferences = openSettings(process.env.CARDMANIA_DB || 'data/cardmania.sqlite')
 const http = createServer(async (req, res) => {
   const path = req.url.split('?')[0]
+  if (path === '/api/settings') return preferences.handle(req, res)
   if (path === '/healthz') {
     const revision = process.env.CARDMANIA_REVISION
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -70,10 +82,14 @@ const http = createServer(async (req, res) => {
   if (!Object.hasOwn(files, path)) return res.writeHead(404).end()
   const [file, mime] = files[path]
   try {
-    const data = await readFile(new URL(file, import.meta.url))
+    let data = await readFile(new URL(file, import.meta.url))
+    // Outlined pictograms go past their box: a symbol cuts them unless told otherwise.
+    if (path === '/icons.svg')
+      data = data.toString().replaceAll('<symbol ', '<symbol overflow="visible" ')
     res.writeHead(200, {
       'Content-Type': mime,
-      'Cache-Control': path === '/icons.svg' ? 'public, max-age=86400' : 'no-store',
+      'Cache-Control':
+        path === '/icons.svg' || mime.startsWith('audio/') ? 'public, max-age=86400' : 'no-store',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy':
         "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
@@ -83,6 +99,7 @@ const http = createServer(async (req, res) => {
     res.writeHead(500).end()
   }
 })
+http.on('close', preferences.close)
 const rooms = new Map()
 const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 65536 })
 const send = (ws, data) => {
@@ -93,6 +110,15 @@ function snapshot(r, me) {
   return {
     code,
     board: r.board,
+    lastPlay: r.lastPlay,
+    matchOnly: r.matchOnly,
+    debt: r.debt,
+    inspection: inspectionView(r, r.players.indexOf(me)),
+    verdict: r.verdict,
+    notices: r.notices,
+    pickState: r.players[r.turn] === me ? r.pickState : null,
+    recyclable: !!r.used?.length,
+    skips: r.skips,
     stage: r.stage,
     direction: r.direction,
     color: r.color,
@@ -130,15 +156,24 @@ function snapshot(r, me) {
       tokens: p.tokens,
       points: p.points,
       place: p.place,
+      folded: p.folded,
     })),
   }
 }
 function update(r) {
   clearTimeout(r.timer)
+  clearTimeout(r.reactionTimer)
   if (!r.players.some((p) => !p.bot)) {
     rooms.delete(r.code)
     return
   }
+  const wake = nextReaction(r)
+  if (wake)
+    r.reactionTimer = setTimeout(() => {
+      wake.fire()
+      if (!wake.displayOnly) r.revision++
+      update(r)
+    }, wake.delay)
   r.log = r.log.slice(-30)
   for (const p of r.players) if (p.ws) send(p.ws, { room: snapshot(r, p) })
   if (r.phase === 'playing' && r.players[r.turn]?.bot) {
@@ -153,7 +188,7 @@ function update(r) {
         }
         update(r)
       },
-      r.trace?.length ? 1450 : 950,
+      r.notices.some((n) => !n.said && !n.until) ? 3100 : r.trace?.length ? 1450 : 950,
     )
   }
 }
@@ -173,6 +208,15 @@ function lobby(r) {
     board: null,
     hidden: [],
     stage: null,
+    lastPlay: null,
+    matchOnly: false,
+    pickState: null,
+    notices: [],
+    debt: null,
+    disputeProof: null,
+    inspections: [],
+    verdict: null,
+    skips: [],
     trace: [],
     pile: [],
     turn: 0,

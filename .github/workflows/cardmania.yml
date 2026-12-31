@@ -75,6 +75,12 @@ jobs:
           fi
           curl --max-time 5 -fsS http://127.0.0.1:3202/healthz \
             | jq -e --arg sha "$GITHUB_SHA" '.revision == $sha'
+          endpoint=http://127.0.0.1:3202/api/settings
+          jar="$RUNNER_TEMP/cardmania.cookies"
+          curl --max-time 5 -fsS -c "$jar" "$endpoint" | jq -e '. == {}'
+          curl --max-time 5 -fsS -b "$jar" -X PATCH -H 'Origin: http://127.0.0.1:3202' \
+            -H 'Content-Type: application/json' --data '{"sound":false}' "$endpoint"
+          curl --max-time 5 -fsS -b "$jar" "$endpoint" | jq -e '.sound == false'
           for path in / /dm.woff2 /app.js /workshop.js /library.js; do
             curl -fsS "http://127.0.0.1:3202$path" -o /dev/null
           done

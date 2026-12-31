@@ -29,22 +29,17 @@ async function untouched(from, to) {
     const parts = await p
       .locator('.map [data-cmd]')
       .evaluateAll((all) =>
-        all.map((el) => el.dataset.cmd).filter((c) => /^(pick|move|phase|opening|table)/.test(c)),
+        all
+          .map((el) => el.dataset.cmd)
+          .filter((c) => /^(pick|move|phase|opening|table|turns|hands|announcement)/.test(c)),
       )
     for (const part of parts) {
       await cmd(p, part)
       await p.locator('.drawer h2').waitFor()
-      const hidden = await p.locator('.drawer summary').count()
-      if (hidden && !(await p.locator('.drawer details[open]').count()))
-        await p.locator('.drawer summary').click()
       assert.ok(!/undefined|NaN|\[object/.test(await p.locator('.editor').innerText()), part)
       assert.equal(await p.locator('.drawer option:checked:disabled').count(), 0, i + ' ' + part)
     }
-    for (const tab of ['deck', 'action', 'setup', 'contracts'])
-      await p
-        .locator('[data-cmd="tab:' + (tab === 'action' ? 'deck' : tab) + '"]')
-        .first()
-        .click()
+    for (const tab of ['deck', 'setup', 'contracts']) await cmd(p, 'tab:' + tab)
     await cmd(p, 'save')
     await toast(p, 'Enregistré')
     await cmd(p, 'exit')
@@ -84,15 +79,39 @@ async function edit() {
   const p = await page(1280, 860)
   await open(p, 2)
   // What is typed counts even when the very next click is elsewhere.
+  const name = p.locator('.game-name [name=title]')
+  const title = p.locator('#modal-title')
+  await title.click()
+  assert.equal(await p.locator('.drawer').count(), 0)
+  assert.ok(await name.evaluate((el) => el.selectionStart === 0 && el.selectionEnd === el.value.length))
+  await p.keyboard.type('Tornade')
+  await name.press('Enter')
+  assert.equal(await title.innerText(), 'Tornade')
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.cmd), 'rename')
   await cmd(p, 'table')
-  await p.locator('[name=title]').fill('')
-  await p.locator('[name=title]').pressSequentially('Tornade')
-  assert.equal(await p.locator('#modal-title').innerText(), 'Tornade')
+  assert.equal(await p.locator('.drawer [name=title]').count(), 0)
+  await cmd(p, 'rename')
+  await name.fill('Annulé')
+  await name.press('Escape')
+  assert.equal(await title.innerText(), 'Tornade')
+  await p.locator('.drawer [name=max]').waitFor()
   await cmd(p, 'save')
   await toast(p, 'Enregistré')
   assert.equal((await stored(p))[0].title, 'Tornade')
   assert.ok(await p.locator('[data-cmd=save]').isDisabled())
   await p.locator('.game-name').getByText('Dans Mes jeux').waitFor()
+  await cmd(p, 'rename')
+  await name.fill('  ')
+  await name.press('Enter')
+  assert.equal(await title.innerText(), 'Tornade')
+  await cmd(p, 'rename')
+  await name.fill('Pluie <b>fine</b>')
+  await cmd(p, 'save')
+  assert.equal(await title.innerText(), 'Pluie <b>fine</b>')
+  assert.equal((await stored(p))[0].title, 'Pluie <b>fine</b>')
+  await cmd(p, 'rename')
+  await name.fill('Tornade')
+  await cmd(p, 'save')
 
   // Lowering then raising the maximum brings the chosen formats back.
   await p.fill('[name=max]', '5')
@@ -107,6 +126,35 @@ async function edit() {
   assert.ok(await p.locator('[data-cmd=play]').isDisabled())
   await p.locator('[name="format-solo"]').check()
   assert.equal(await p.locator('.diagnostic').innerText(), '')
+
+  // The tools stay in sight at the top, whatever the scroll position.
+  await cmd(p, 'pick:3')
+  assert.equal(await p.locator('.drawer .keys').count(), 0)
+  await p.setViewportSize({ width: 390, height: 600 })
+  await p.locator('.drawer').evaluate((el) => (el.scrollTop = el.scrollHeight))
+  for (const c of ['up', 'down', 'power', 'clone', 'delete'])
+    assert.ok(
+      await p.locator('.drawer [data-cmd="' + c + '"]').evaluate((el) => {
+        const b = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2))
+      }),
+      c + ' hors de vue',
+    )
+  await p.setViewportSize({ width: 1280, height: 860 })
+  // A rule can be paused without losing it. The keyboard stays on the tools when the order ends.
+  await cmd(p, 'power')
+  await rule(p, 3).getByText('Désactivée').waitFor()
+  assert.equal(await p.locator('[data-cmd=power]').getAttribute('aria-checked'), 'false')
+  await cmd(p, 'power')
+  assert.equal(await rule(p, 3).getByText('Désactivée').count(), 0)
+  const place = () => p.locator('.drawer .place').innerText()
+  const [at, total] = (await place()).split('/').map(Number)
+  await p.locator('[data-cmd=down]').focus()
+  for (let i = at; i < total; i++) await p.keyboard.press('Enter')
+  assert.equal(await place(), total + '/' + total)
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.cmd), 'up')
+  for (let i = at; i < total; i++) await p.keyboard.press('Enter')
+  assert.equal(await place(), at + '/' + total)
 
   // Copy, delete, undo.
   await cmd(p, 'pick:5')
@@ -200,6 +248,7 @@ async function trials() {
   const p = await page(1280, 860)
   const hand = async (n) => {
     await cmd(p, 'tab:setup')
+    await cmd(p, 'set:hand')
     await p.fill('[name=hand]', String(n))
   }
   await open(p, 2)
@@ -213,6 +262,7 @@ async function trials() {
   await cmd(p, 'exit')
   await action(p, 'work')
   await cmd(p, 'tab:setup')
+  await cmd(p, 'set:hand')
   assert.equal(await p.inputValue('[name=hand]'), '11')
   await hand(10)
   await cmd(p, 'save')
@@ -240,18 +290,25 @@ async function model() {
   // Hands can be shared as soon as a team format is possible, even if solo comes first.
   await open(p, 2)
   await cmd(p, 'table')
+  assert.equal(
+    await p.locator('.drawer :is([name=turns],[name=shareHands],[name=pass],[name=interrupt])').count(),
+    0,
+  )
+  await cmd(p, 'hands')
   await p.check('[name=shareHands]')
   assert.equal(await p.locator('.diagnostic').innerText(), '')
   await cmd(p, 'save')
   await toast(p, 'Enregistré')
   assert.equal((await stored(p))[0].shareHands, true)
+  await cmd(p, 'table')
   for (const m of ['solo', '2v2', '3v3', '2v2v2', '2v2v2v2'])
     await p.uncheck('[name="format-' + m + '"]')
   await cmd(p, 'menu')
   await cmd(p, 'model')
   assert.equal(await p.locator('.diagnostic').innerText(), '')
-  await cmd(p, 'table')
+  await cmd(p, 'hands')
   assert.equal(await p.isChecked('[name=shareHands]'), false)
+  await cmd(p, 'table')
   // Formats hidden by the player limit are not refused for all that.
   await p.fill('[name=max]', '5')
   await p.uncheck('[name="format-2v2"]')
@@ -263,18 +320,17 @@ async function model() {
   await p.evaluate(() => document.querySelector('dialog').requestClose())
   assert.equal(await p.locator('.drawer').count(), 0)
   await cmd(p, 'tab:setup')
+  await cmd(p, 'set:hand')
   await p.fill('[name=hand]', '9')
   await p.evaluate(() => document.querySelector('dialog').requestClose())
+  await p.evaluate(() => document.querySelector('dialog').requestClose())
   await action(p, 'undo')
-  assert.equal(
-    await p
-      .inputValue('[name=hand]')
-      .catch(() => cmd(p, 'tab:setup').then(() => p.inputValue('[name=hand]'))),
-    '9',
-  )
+  await cmd(p, 'tab:setup')
+  await cmd(p, 'set:hand')
+  assert.equal(await p.inputValue('[name=hand]'), '9')
   await cmd(p, 'exit')
 
-  // A price being typed is wrong for a moment: the draft still comes back.
+  // A price is never wrong in the draft, whatever is being typed. The model brings back every change.
   await open(
     p,
     await p.evaluate(async () => {
@@ -284,29 +340,34 @@ async function model() {
     }),
   )
   await cmd(p, 'tab:contracts')
-  await p.fill('[name="prices.0.points"]', '1.25')
+  const price = 'price:R'
+  await cmd(p, price)
+  const usual = await p.inputValue('[name="price.points"]')
+  await p.fill('[name="price.points"]', '1.25')
   await cmd(p, 'exit')
   await action(p, 'undo')
-  await p.locator('.studio .diagnostic').getByText('Barème invalide', { exact: false }).waitFor()
+  assert.equal(await p.locator('.studio .diagnostic').innerText(), '')
   await cmd(p, 'tab:contracts')
-  assert.equal(await p.inputValue('[name="prices.0.points"]'), '1.25')
-  await p.fill('[name="prices.0.points"]', '')
+  await cmd(p, price)
+  assert.equal(await p.inputValue('[name="price.points"]'), '1.5')
+  await p.fill('[name="price.points"]', '')
+  assert.equal(await p.locator('.studio .diagnostic').innerText(), '')
   await cmd(p, 'menu')
   await cmd(p, 'model')
-  assert.equal(await p.locator('.diagnostic').innerText(), '')
+  await cmd(p, price)
+  assert.equal(await p.inputValue('[name="price.points"]'), usual)
   await action(p, 'undo')
-  await p.locator('.diagnostic').getByText('Barème invalide', { exact: false }).waitFor()
+  await cmd(p, price)
+  assert.equal(await p.inputValue('[name="price.points"]'), '1.5')
   await cmd(p, 'menu')
   await cmd(p, 'model')
 
   await cmd(p, 'tab:deck')
-  await cmd(p, 'tab:action')
-  await p.fill('[name="draft.name"]', 'Feu')
-  await cmd(p, 'make')
+  await cmd(p, 'card-add')
+  assert.equal(await p.locator('.pack-total').innerText(), '82 cartes')
   await cmd(p, 'menu')
   await cmd(p, 'model')
-  await cmd(p, 'tab:deck')
-  await p.locator('.deck-sample').getByText('78 cartes', { exact: false }).waitFor()
+  assert.equal(await p.locator('.pack-total').innerText(), '78 cartes')
   await p.close()
 }
 
@@ -342,7 +403,6 @@ async function phases() {
   // Rules still exist next to the phases.
   await cmd(p, 'moments')
   await cmd(p, 'add:play')
-  await p.locator('.drawer summary').click()
   await p.selectOption('[name="rules.0.phase"]', { label: 'Pioche' })
   await rule(p, 0).getByText('Pendant Pioche').waitFor()
   await p.close()
@@ -383,27 +443,51 @@ async function sizes() {
           )
         assert.deepEqual([...new Set(small)], [], w + ' ' + name)
         const wide = await p
-          .locator('.studio :is(.drawer, .workspace, .studio-bar)')
+          .locator('.studio :is(.drawer, .map > .zone, .studio-bar)')
           .evaluateAll((all) =>
             all.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className),
           )
         assert.deepEqual(wide, [], w + ' déborde ' + name)
+        const rows = await p
+          .locator('.drawer .tools > *')
+          .evaluateAll((all) => new Set(all.map((el) => el.offsetTop)).size)
+        assert.ok(rows < 2, w + ' outils sur ' + rows + ' lignes ' + name)
         await fit(p)
         await p.screenshot({ path: `.test-output/map-${w}-${name}.png` })
       }
       await open(p, 2)
       await check('tilt')
+      await cmd(p, 'rename')
+      await p.locator('.game-name input').fill('W'.repeat(45))
+      await check('titre')
+      await p.keyboard.press('Tab')
+      assert.equal(await p.locator('#modal-title').innerText(), 'W'.repeat(40))
       await cmd(p, 'pick:5')
-      await p.locator('.drawer summary').click()
       await check('regle')
       await p.keyboard.press('Escape')
       await cmd(p, 'table')
       await check('table')
       await p.keyboard.press('Escape')
-      for (const tab of ['deck', 'action', 'setup', 'contracts']) {
+      await p.locator('.table-options [data-cmd=turns]').press('Enter')
+      await p.locator('[name=turns]').press('Space')
+      assert.equal(await p.locator('[name=pass]').count(), 0)
+      await p.locator('[name=turns]').press('Space')
+      await p.selectOption('[name=pass]', 'forfeit')
+      await p.selectOption('[name=interrupt]', 'origin')
+      await p.selectOption('[name=cutMatch]', 'rank')
+      await check('tours')
+      await p.keyboard.press('Escape')
+      assert.equal(await p.evaluate(() => document.activeElement.dataset.cmd), 'turns')
+      await cmd(p, 'hands')
+      await p.locator('[name=shareHands]').press('Space')
+      await check('mains')
+      await p.keyboard.press('Escape')
+      await cmd(p, 'turns')
+      assert.equal(await p.inputValue('[name=cutMatch]'), 'rank')
+      await p.keyboard.press('Escape')
+      for (const tab of ['deck', 'setup', 'contracts']) {
         await cmd(p, 'tab:' + tab)
         await check(tab)
-        if (tab === 'action') await cmd(p, 'tab:deck')
       }
       await cmd(p, 'exit')
       await open(p, 11)

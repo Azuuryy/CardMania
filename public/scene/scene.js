@@ -1,15 +1,16 @@
 import { avatar } from '../art.js'
+import { glyph } from '../desk.js'
 import { label } from '../teams.js'
-import { items } from '../rules.js'
+import { items, mayReport } from '../rules.js'
 import { paintAt } from '../policy.js'
-import { deck } from '../engine.js'
+import { cardFaces } from '../engine.js'
 import { esc, appended } from '../html.js'
-import { layout, slot, seat, place, trick } from './layout.js'
+import { layout, slot, seat, place, trick, inspectionFan } from './layout.js'
 import { attach, detach, sprites, sprite, drop as discard, motion, hooks, ring } from './motion.js'
 import { front, back, describe, titleOf } from './faces.js'
 import * as center from './center.js'
 import { bind } from './input.js'
-import { tone, puff, thud, shout, shake } from './effects.js'
+import { tableAudio, cardSound, actionSound, puff, thud, shout, shake } from './effects.js'
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 const random = (id) => {
@@ -31,19 +32,24 @@ const markup = `
   <div class="fx" aria-hidden="true"></div>
   <div class="wheel" role="group" hidden></div>
   <details class="mates" hidden></details>
-  <div class="dock">
+  <button type="button" class="inspection" hidden title="Ranger les cartes sur mon écran"><span>${glyph('eye')}<strong role="status"></strong><b></b></span></button>
+  <div class="home-seat">
     <div class="chair self"></div>
     <div class="table-info"><h3 role="status"></h3><span></span></div>
-    <div class="order-bar" role="group" aria-label="Trier ma main"></div>
+  </div>
+  <div class="dock">
+    <div class="calls" role="group" aria-label="Annonces"></div>
     <div class="moves"></div>
+    <div class="order-bar" role="group" aria-label="Trier ma main"></div>
   </div>`
 
 // Mounts the table once. Each state then moves the existing cards instead of drawing a new page.
 export function mount(root, { act, select, sort, toast }) {
+  tableAudio(true)
   root.innerHTML = markup
   const $ = (s) => root.querySelector(s)
   const el = Object.fromEntries(
-    'felt rotation chairs center places stock pack cards tray fx wheel mates dock order-bar moves'
+    'felt rotation chairs center places stock pack cards tray fx wheel mates inspection home-seat dock order-bar calls moves'
       .split(' ')
       .map((name) => [name, $('.' + name)]),
   )
@@ -72,6 +78,10 @@ export function mount(root, { act, select, sort, toast }) {
   attach(el.cards, el.rotation)
   hooks.land = (s) => {
     thud(el.felt)
+    if (s.cues) {
+      actionSound(s.cues)
+      s.cues = null
+    }
     puff(el.fx, s.to.x, s.to.y, '#fffbee', 7, state.L.cw * 0.9)
   }
   const later = (fn, ms) => setTimeout(() => alive && fn(), ms)
@@ -116,6 +126,7 @@ export function mount(root, { act, select, sort, toast }) {
     set('--cy', L.cy)
     set('--px', L.px)
     set('--dock-y', L.dockY)
+    set('--seat-edge', L.flat ? L.top : L.dockY)
     set('--base', L.base)
     set('--scale', String(L.scale))
     set('--deck-x', L.stock.x)
@@ -128,7 +139,15 @@ export function mount(root, { act, select, sort, toast }) {
   function chairMarkup(p, i) {
     const { view } = state
     const name = esc(p.name),
-      place = !p.online ? 'Hors ligne' : p.place ? 'Nº ' + p.place : ''
+      place = !p.online
+        ? 'Hors ligne'
+        : p.folded || view.board?.folded.includes(i)
+          ? 'Couché'
+          : view.skips?.includes(i)
+            ? 'A passé'
+            : p.place
+              ? 'Nº ' + p.place
+              : ''
     const badges = [
       p.team != null ? label(p.team) : '',
       place,
@@ -142,7 +161,17 @@ export function mount(root, { act, select, sort, toast }) {
       i === view.me
         ? ''
         : `<span class="backs" aria-hidden="true">${Array.from({ length: Math.min(9, p.count) }, (_, k, n = Math.min(9, p.count)) => `<i style="--k:${k - (n - 1) / 2}"></i>`).join('')}</span>`
-    return `${backs}<span class="portrait">${avatar(p.avatar)}<span class="badge" role="img" aria-label="${p.count} carte${p.count > 1 ? 's' : ''}">${p.count}</span></span><span class="guest"><strong title="${name}">${name}</strong>${badges ? '<small>' + esc(badges) + '</small>' : ''}</span>`
+    const notice = view.notices?.find((n) => n.seat === i)
+    const report =
+      notice && mayReport(view, view.me, notice)
+        ? '<button class="seat-report" data-action="' +
+          (notice.said ? 'challenge-' : 'report-') +
+          notice.id +
+          '" aria-label="Signaler un oubli de ' +
+          name +
+          '">!</button>'
+        : ''
+    return `${backs}${report}<span class="portrait">${avatar(p.avatar)}<span class="badge" role="img" aria-label="${p.count} carte${p.count > 1 ? 's' : ''}">${p.count}</span></span><span class="guest"><strong title="${name}">${name}</strong>${badges ? '<small>' + esc(badges) + '</small>' : ''}</span>`
   }
   function drawChairs() {
     const { view, L, m } = state
@@ -160,6 +189,7 @@ export function mount(root, { act, select, sort, toast }) {
         active = view.cfg.turns && view.turn === i && !m.finished
       const at = seat(L, i)
       node.className = `chair${i === view.me ? ' self' : ''}${at.compact ? ' compact' : ''}${at.side ? ' ' + at.side : ''}${active ? ' playing' : ''}${p.online ? '' : ' away'}`
+      node.classList.toggle('showing', view.inspection?.owner === i)
       node.dataset.seat = i
       node.dataset.group = p.team ?? ''
       if (active) node.setAttribute('aria-current', 'true')
@@ -176,12 +206,114 @@ export function mount(root, { act, select, sort, toast }) {
   function drawDock() {
     const { m, selected, view } = state
     const s = center.status(m)
+    // Only the transition into our turn starts the screen cue. Selection, chat and sorting leave it alone.
+    root.classList.toggle('my-turn', view.cfg.turns && m.mine)
     if (title.textContent !== s.text) title.textContent = s.text
     title.className = s.tone
     put(info, center.details(m))
     put(el['order-bar'], center.sorting(m, state.mode))
+    put(el.calls, center.calls(m))
     put(el.moves, center.buttons(m, selected))
     put(self, chairMarkup(view.players[view.me], view.me))
+  }
+  // Use the ordinary card springs, with separate, non-playable sprites. The
+  // inspection snapshot may still contain cards that have since been played.
+  let inspectionId, inspectionTimer, deadline
+  let looks = []
+  function inspectionOrigin(L, owner, i, count) {
+    if (owner === L.me) {
+      const index = Math.min(i, Math.max(0, L.hand - 1))
+      return L.hand ? { ...slot(L, index), s: 1, f: 180 } : { ...seat(L, owner), s: 0.45, f: 180 }
+    }
+    const at = seat(L, owner)
+    const u = count > 1 ? i / (count - 1) - 0.5 : 0
+    return { x: at.x + u * 42, y: at.y - (L.flat || at.compact ? 0 : 30), r: u * 42, s: 0.28, f: 180 }
+  }
+  function closeInspection(immediate = false) {
+    clearTimeout(inspectionTimer)
+    if (!looks.length) return
+    root.classList.remove('inspecting')
+    el.inspection.hidden = true
+    el.inspection.querySelector('strong').textContent = ''
+    for (const [i, s] of looks.entries()) {
+      if (immediate || !motion.full) {
+        discard(s)
+        continue
+      }
+      // The return flight is anonymous, even if a new look has already begun.
+      s.el.className = 'card look-away'
+      s.el.removeAttribute('aria-label')
+      s.el.setAttribute('aria-hidden', 'true')
+      s.el.querySelector('.front').replaceChildren()
+      s.f = 180
+      s.v.f = 0
+      s.hideWait = false
+      s.delay = Math.min(0.13, i * 0.03)
+      s.to = inspectionOrigin(state.L, s.owner, i, looks.length)
+      s.leaving = true
+    }
+    looks = []
+  }
+  function placeInspection() {
+    if (!looks.length) return
+    const fan = inspectionFan(state.L, looks.length)
+    el.inspection.style.top = fan.caption + 'px'
+    for (const [i, s] of looks.entries()) Object.assign(s.to, fan.at(i))
+  }
+  el.inspection.onclick = () => closeInspection()
+  function drawInspection(view) {
+    const look = view.inspection
+    if (!look) {
+      inspectionId = undefined
+      return closeInspection()
+    }
+    const now = performance.now()
+    if (inspectionId !== look.id) {
+      closeInspection()
+      inspectionId = look.id
+      cardSound('slide')
+      deadline = now + look.remaining
+      const { owner, viewer, count, cards } = look
+      const mine = viewer === view.me && Boolean(cards)
+      const name = (i) => view.players[i].name
+      const title = mine
+        ? 'Main de ' + name(owner)
+        : name(viewer) + ' regarde ' + (owner === view.me ? 'ta main' : 'la main de ' + name(owner))
+      el.inspection.querySelector('strong').textContent = title
+      el.inspection.setAttribute('aria-label', title + ' · Ranger les cartes sur mon écran')
+      el.inspection.hidden = false
+      root.classList.add('inspecting')
+      for (let i = 0; i < count; i++) {
+        const s = sprite('look-' + inspectionId + '-' + i, inspectionOrigin(state.L, owner, i, count), {
+          back,
+          front: mine ? front(cards[i], view.cfg) : '',
+        })
+        s.owner = owner
+        s.el.className = 'card look-card'
+        s.el.style.opacity = '0'
+        s.el.setAttribute('role', 'img')
+        s.el.setAttribute('aria-label', mine ? titleOf(cards[i], view.cfg) : 'Carte face cachée')
+        s.k = 108
+        s.z = 600 + i
+        s.delay = Math.min(0.22, i * 0.045)
+        s.hideWait = true
+        s.to.f = mine ? 0 : 180
+        looks.push(s)
+      }
+    } else {
+      if (!looks.length) return
+      deadline = Math.min(deadline, now + look.remaining)
+    }
+    placeInspection()
+    clearTimeout(inspectionTimer)
+    function tick() {
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) return closeInspection()
+      if (remaining < 220 && motion.full) for (const s of looks) s.to.f = 180
+      el.inspection.querySelector('b').textContent = Math.ceil(remaining / 1000) + ' s'
+      inspectionTimer = setTimeout(tick, Math.min(remaining, 80))
+    }
+    tick()
   }
   function drawCenter() {
     const { m, view, L } = state,
@@ -196,7 +328,12 @@ export function mount(root, { act, select, sort, toast }) {
     el.stock.hidden = !m.stock
     el.stock.dataset.action = m.drawOp ? 'move-' + m.drawOp.id + '-0' : 'shoe'
     el.stock.disabled = !(m.drawOp ? m.drawOp.allowed : m.drawable)
-    el.stock.setAttribute('aria-label', 'Piocher · ' + stock + ' cartes restantes')
+    el.stock.setAttribute(
+      'aria-label',
+      view.debt
+        ? 'Accepter la pénalité de ' + view.debt.total + ' cartes'
+        : 'Piocher · ' + stock + ' cartes restantes',
+    )
     el.stock.querySelector('b').textContent = stock
     el.pack.hidden = !(view.board?.blind && view.players[view.me].count && !m.finished)
     put(
@@ -249,7 +386,7 @@ export function mount(root, { act, select, sort, toast }) {
       e.classList.toggle('dim', !!allowed && !allowed.has(id))
       e.classList.toggle('focus', id === state.focus)
       e.setAttribute('aria-pressed', on)
-      e.setAttribute('aria-disabled', !m.playable)
+      e.setAttribute('aria-disabled', !m.playable || (m.cutting && !allowed.has(id)))
       e.tabIndex = id === (order.includes(state.focus) ? state.focus : order[0]) ? 0 : -1
       if (s.held || waiting?.ids.includes(id)) return
       s.hot = hot
@@ -286,6 +423,7 @@ export function mount(root, { act, select, sort, toast }) {
   }
   function toHand(s, c) {
     s.zone = 'hand'
+    s.cues = null
     s.landing = null
     s.k = 0
     s.el.className = 'card hand-card'
@@ -401,7 +539,9 @@ export function mount(root, { act, select, sort, toast }) {
       const found = names.find(([start]) => line.startsWith(start))
       if (!found || found[1] === view.me) continue
       const text = line.slice(found[0].length).replace(/\.$/, '')
-      const c = deck(cfg).find((v) => v.value + v.symbol === text || v.value + ' ' + v.symbol === text)
+      const c = cardFaces(cfg).find(
+        ({ card: v }) => v.value + v.symbol === text || v.value + ' ' + v.symbol === text,
+      )?.card
       // Its real number is unknown here, so it gets one no other card can have.
       if (c)
         return {
@@ -422,6 +562,8 @@ export function mount(root, { act, select, sort, toast }) {
     for (const s of [...sprites.values()]) discard(s)
     plays = []
     state.view = state.focus = state.hover = null
+    inspectionId = undefined
+    closeInspection(true)
     allowed = null
     el.fx.replaceChildren()
   }
@@ -467,6 +609,7 @@ export function mount(root, { act, select, sort, toast }) {
     allowed = center.playableCards(m)
     drawDock()
     if (!measure()) return
+    drawInspection(view)
     const { L } = state
     const from = m.stock ? L.stock : { x: L.cx, y: L.cy, s: 0.8 }
 
@@ -515,6 +658,7 @@ export function mount(root, { act, select, sort, toast }) {
       }
 
     // 2. Cards that entered the hand.
+    let entering = 0
     view.hand.forEach((c) => {
       let s = sprites.get(c.id)
       if (s) dress(s, c)
@@ -523,6 +667,7 @@ export function mount(root, { act, select, sort, toast }) {
       if (s && wasShown.has(c.id)) {
         toHand(s, c)
         s.el.dataset.flight = 'draw'
+        cardSound('draw')
         plays = plays.map((p) => p.filter((id) => id !== c.id)).filter((p) => p.length)
         return
       }
@@ -532,13 +677,21 @@ export function mount(root, { act, select, sort, toast }) {
       if (still) return
       s.el.dataset.flight = 'draw'
       s.hideWait = true
-      s.delay = 0.05 + (fresh ? i * (state.order.length > 12 ? 0.028 : 0.07) : 0)
-      if (!fresh) later(() => tone(520, 240, 0.09, 0.04), 60)
+      s.delay =
+        0.05 + (fresh ? i * (state.order.length > 12 ? 0.028 : 0.07) : Math.min(entering++, 8) * 0.065)
+      if (fresh ? i < 10 : entering <= 5) later(() => cardSound(fresh ? 'deal' : 'draw'), s.delay * 1000)
     })
 
     // 3. Cards that reached the felt.
     for (const c of visible) if (sprites.has(c.id)) dress(sprites.get(c.id), c)
     const added = visible.filter((c) => sprites.get(c.id)?.zone !== 'table')
+    let cues
+    if (before && added.length) {
+      cardSound('slide')
+      cues = view.cfg.rules
+        .filter((r) => !r.off && r.on === 'play' && view.trace?.includes(r.name))
+        .flatMap((r) => r.then.map((step) => step.op))
+    }
     added.forEach((c, i) => {
       let s = sprites.get(c.id)
       if (!s) {
@@ -563,6 +716,7 @@ export function mount(root, { act, select, sort, toast }) {
       if (still) return
       s.el.dataset.flight = 'play'
       s.delay = i * 0.07
+      s.cues = i === 0 && cues?.length ? cues : null
       s.landing = true
     })
     if (messy(view)) {
@@ -605,8 +759,10 @@ export function mount(root, { act, select, sort, toast }) {
       if (!m.trick)
         view.players.forEach((p, i) => {
           if (i === view.me) return
-          for (let k = 0; k < Math.min(4, p.count - before.players[i].count); k++)
+          for (let k = 0; k < Math.min(4, p.count - before.players[i].count); k++) {
             ghost(source, seat(L, i), k * 0.12)
+            later(() => cardSound('deal'), k * 120)
+          }
         })
     }
     ring.running = !m.finished
@@ -616,7 +772,9 @@ export function mount(root, { act, select, sort, toast }) {
     const trace = view.trace?.join(' · ')
     if (
       before &&
+      !view.inspection &&
       trace &&
+      !view.debt &&
       (added.length || trace !== before.trace?.join(' · ')) &&
       view.stage !== 'color'
     )
@@ -662,9 +820,9 @@ export function mount(root, { act, select, sort, toast }) {
   const unbind = bind(root, state, {
     place: placeHand,
     choose(id) {
-      if (!state.m.playable) return placeHand()
+      if (!state.m.playable || (state.m.cutting && !allowed.has(id))) return placeHand()
       const on = !state.selected.includes(id)
-      tone(on ? 520 : 380, on ? 700 : 300, 0.07, 0.035)
+      cardSound(on ? 'up' : 'down')
       select(id)
     },
     drop(id, ids, move) {
@@ -684,6 +842,7 @@ export function mount(root, { act, select, sort, toast }) {
   })
   const observer = new ResizeObserver(() => {
     if (!state.view || !measure()) return
+    placeInspection()
     drawChairs()
     drawCenter()
     placeHand()
@@ -695,10 +854,14 @@ export function mount(root, { act, select, sort, toast }) {
     refreshSeats(view) {
       if (!state.L || !state.view) return
       state.view = view
+      drawInspection(view)
       drawChairs()
     },
     destroy() {
       alive = false
+      tableAudio(false)
+      closeInspection(true)
+      root.classList.remove('my-turn')
       clearTimeout(gathering?.timer)
       clearTimeout(waiting?.timer)
       observer.disconnect()

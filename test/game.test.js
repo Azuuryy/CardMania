@@ -34,6 +34,7 @@ test('Tour, appartenance et relance', () => {
 test('Gardes modifiables, désactivables et cumulatives', () => {
   const r = game('president', 3),
     p = r.players[0]
+  r.cfg.rules[2].when[0].test = 'higher' // variante à surenchère stricte
   const card = { value: '4', rank: 1 }
   r.pile = [card, card]
   assert.equal(blocked(r, p, [card, card]), r.cfg.rules[2].name)
@@ -195,7 +196,13 @@ test('Jetons, paquet personnalisé, déclencheur de mise et ramassage', () => {
 test('Validation côté serveur des opérations et limites', () => {
   for (const patch of [
     { ranks: 'A A' },
-    { copies: 99 },
+    { copies: 0 },
+    { copies: -1 },
+    { copies: 1.5 },
+    { copies: Number.MAX_SAFE_INTEGER + 1 },
+    { copies: Number.MAX_SAFE_INTEGER }, // the total must also be exact
+    { extras: [{ symbol: '★', ranks: 'A', type: 'free', copies: 0 }] },
+    { actionCards: [{ id: 'x', name: 'Stop', copies: 1.2, icon: '' }] },
     { rules: [effect('play', [], [{ op: 'unknown' }])] },
     { rules: [effect('play', [], [{ op: 'nextDraw', value: 1000 }])] },
     { rules: [effect('guard', [], [])] },

@@ -1,6 +1,6 @@
 // Reads the rules as a map: where each rule belongs, and what it says. Never changes anything.
 import { tests, actions } from './rules.js'
-import { universal } from './policy.js'
+import { universal, disputeConditions, criteriaOf, targetedEffect } from './policy.js'
 import { library } from './library.js'
 
 export const zones = {
@@ -15,7 +15,7 @@ export const zones = {
   end: 'Fin et points',
 }
 const final = new Set(
-  'win rank score teams end best longest shortest groups ranked winLast allies enemies results'.split(
+  'forfeit win rank score teams end best longest shortest groups ranked winLast allies enemies results'.split(
     ' ',
   ),
 )
@@ -56,7 +56,70 @@ function condition(c, cfg) {
   const text = special || wording(label, cfg) + (kind ? ' : ' + value : '')
   return c.not ? 'Sauf si ' + small(text) : text
 }
+export function disputeText(cfg, d, debt) {
+  const labels = disputeConditions(cfg)
+  return criteriaOf(d)
+    .map((key) => {
+      const ref = key === 'suit' ? debt?.reference : key === 'rank' ? debt?.rankReference : null
+      return (
+        labels[key].toLowerCase() + (ref ? ' (' + ref + ')' : '') + (key === 'playable' ? ' seule' : '')
+      )
+    })
+    .join(d.any ? ' ou ' : ' et ')
+}
+export function subLabel(s) {
+  const author = s.who === 'actor'
+  if (s.op === 'peek')
+    return (author ? 'L’auteur voit ta main' : 'Tu vois la main de l’auteur') + ' · ' + s.value + ' s'
+  return (
+    (targetedEffect(s.op) ? (author ? 'Auteur' : 'Toi') + ' · ' : '') +
+    actions[s.op][0] +
+    (actions[s.op][1] ? ' · ' + s.value : '')
+  )
+}
+export const peekLabel = (s) =>
+  'Voir la main du joueur ' +
+  (s.target === 'previous' ? 'précédent' : 'suivant') +
+  ' · ' +
+  s.value +
+  ' s'
+export function consequence(o, value, total = value) {
+  const who =
+    o.effect === 'return'
+      ? 'L’auteur pioche ' + (value + o.extra)
+      : o.effect === 'cancel'
+        ? 'Dernière pioche annulée'
+        : 'Tu pioches ' + (total + o.extra)
+  const previous = o.effect !== 'accept' && total > value ? ', tu pioches ' + (total - value) : ''
+  return (
+    [...(o.then ?? []).map(subLabel), who + previous].join(' → ') +
+    (o.keep ? ' · tu gardes ton tour' : ' · tu passes ton tour')
+  )
+}
+export function stackText(a, cfg) {
+  const replies = [
+    ...(a.same ? ['même action'] : []),
+    ...(a.replies || []).map((id) => cfg.actionCards.find((c) => c.id === id)?.name ?? 'retirée'),
+  ]
+  return (
+    (a.noStack ? 'Pioche +' : 'Cumul +') +
+    a.value +
+    (replies.length ? ' · ' + replies.join(' ou ') + (a.optional ? '' : ' obligatoire') : '') +
+    (a.keep ? ' · peut jouer' : ' · tour sauté') +
+    (a.dispute
+      ? ' · Contestable. ' +
+        'L’auteur avait ' +
+        disputeText(cfg, a.dispute) +
+        ' ? Oui → ' +
+        consequence(a.dispute.success, a.value) +
+        '. Non → ' +
+        consequence(a.dispute.failure, a.value)
+      : '')
+  )
+}
 function effect(a, cfg) {
+  if (a.op === 'stackDraw') return stackText(a, cfg)
+  if (a.op === 'peek') return peekLabel(a)
   const [label, kind] = actions[a.op]
   return wording(label, cfg) + (kind ? ' : ' + named(kind, a.value, cfg) : '')
 }

@@ -2,6 +2,7 @@ import { library, predicates, sections, actionEvents, inputOf } from './library.
 import { presets } from './games.js'
 import { esc } from './html.js'
 import { icon } from './art.js'
+import { toolbar } from './toolbar.js'
 
 const fresh = (list, prefix) => {
   let n = list.length + 1
@@ -46,7 +47,10 @@ export function workshop(cfg, field, { toast, removed }) {
   }
   function palette(setup) {
     const list = Object.entries(library).filter(
-      ([id, meta]) => !setup || (!meta.input && !['again', 'skip', 'choose', 'rank'].includes(id)),
+      ([id, meta]) =>
+        id !== 'matchNext' &&
+        id !== 'stackDraw' &&
+        (!setup || (!meta.input && !['again', 'skip', 'choose', 'rank', 'forfeit'].includes(id))),
     )
     return (
       '<div class="palette"><div class="row"><h3>Choisir une étape</h3>' +
@@ -85,7 +89,12 @@ export function workshop(cfg, field, { toast, removed }) {
             '<div class="qty">' +
             (s.value === 'limit'
               ? '<strong>Seuil · ' + esc(cfg.limit) + '</strong>'
-              : field(path + '.value', 'Quantité', 'number', 999)) +
+              : field(
+                  path + '.value',
+                  s.op === 'peek' ? 'Durée en secondes' : 'Quantité',
+                  'number',
+                  999,
+                )) +
             btn('link:' + j, s.value === 'limit' ? 'Valeur fixe' : 'Utiliser le seuil', 'link-op') +
             '</div>'
         return (
@@ -132,10 +141,6 @@ export function workshop(cfg, field, { toast, removed }) {
         : 'Seuls les coups de cette phase sont possibles. Un coup doit passer la main ou changer de phase.') +
       '</p><div class="keys">' +
       btn('more:' + page, plus + 'Coup', 'key') +
-      (page ? btn('earlier', 'Avancer', 'key') : '') +
-      (page + 1 < cfg.phases.length ? btn('later', 'Reculer', 'key') : '') +
-      btn('duplicate', 'Dupliquer', 'key') +
-      btn('drop', 'Supprimer', 'key') +
       '</div>'
     )
   }
@@ -147,14 +152,29 @@ export function workshop(cfg, field, { toast, removed }) {
       '<section class="logic then"><h3>Ce qui se passe, dans l’ordre</h3><p>' +
       esc(hasInput[inputOf(move)] || 'Aucune carte à choisir.') +
       '</p>' +
+      (move.event === 'pass'
+        ? '<p>« Noter que ce joueur a joué » le retire du tour de parole. « Se retirer de la manche » l’exclut des mises suivantes. « Déclarer forfait » termine la manche en faveur des adversaires.</p>'
+        : '') +
       renderSteps(move.steps, path + '.steps') +
       '</section>' +
-      field(path + '.event', 'Déclenche les règles du moment', actionEvents) +
-      '<div class="keys">' +
-      btn('copy', 'Dupliquer', 'key') +
-      btn('delete', 'Supprimer', 'key') +
-      '</div>'
+      field(path + '.event', 'Déclenche les règles du moment', actionEvents)
     )
+  }
+  const tools = {
+    phase: ({ i }) =>
+      toolbar({
+        order: {
+          at: i + 1,
+          total: cfg.phases.length,
+          less: 'flow:earlier',
+          more: 'flow:later',
+          names: ['Avancer', 'Reculer'],
+          across: true,
+        },
+        copy: 'flow:duplicate',
+        drop: 'flow:drop',
+      }),
+    move: () => toolbar({ copy: 'flow:copy', drop: 'flow:delete' }),
   }
   // Applies a command and returns what should be open afterwards.
   function click(cmd, arg, sel, root) {
@@ -258,6 +278,7 @@ export function workshop(cfg, field, { toast, removed }) {
   }
   return {
     editors: { starter, opening, phase: phaseEditor, move: moveEditor },
+    tools,
     click,
     filter,
     choosing: () => insert !== null,

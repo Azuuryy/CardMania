@@ -7,7 +7,7 @@ import { mkdir } from 'node:fs/promises'
 // Each browser test runs its own server on a free port, so they can run side by side.
 export async function start() {
   const server = spawn(process.execPath, ['server.js'], {
-    env: { ...process.env, PORT: '0', HOST: '127.0.0.1' },
+    env: { ...process.env, PORT: '0', HOST: '127.0.0.1', CARDMANIA_DB: ':memory:' },
   })
   const [output] = await once(server.stdout, 'data')
   const url = 'http://127.0.0.1:' + output.toString().trim().split(' ').at(-1)

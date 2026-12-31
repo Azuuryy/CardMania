@@ -239,6 +239,7 @@ export function commands(r, i, hand, cards) {
     r.stage !== 'play' ||
     r.phase !== 'playing' ||
     r.players[i].place ||
+    r.board?.folded.includes(i) ||
     (r.cfg.turns && r.turn !== i)
   )
     return []
@@ -725,6 +726,16 @@ const stateKeys = [
   'color',
   'log',
   'skips',
+  'passed',
+  'lastPlay',
+  'matchOnly',
+  'pickState',
+  'notices',
+  'debt',
+  'disputeProof',
+  'inspections',
+  'verdict',
+  'reactionId',
   'lead',
   'winner',
   'result',
@@ -737,7 +748,7 @@ const stateKeys = [
   'contest',
   'flow',
 ]
-const fields = ['team', 'hand', 'won', 'bonus', 'points', 'tokens', 'tricks', 'place']
+const fields = ['team', 'hand', 'won', 'bonus', 'points', 'tokens', 'tricks', 'place', 'folded']
 const select = (source, keys) => Object.fromEntries(keys.map((k) => [k, source[k]]))
 export function transaction(room, execute) {
   const draft = structuredClone({
@@ -778,7 +789,29 @@ export function moveBoard(r, p, m, shuffle, run) {
   )
   if (r.phase === 'playing') apply(run(r, move.event, p, cards, null, source))
   if (r.stage === 'color') r.flow = { skip, again: false }
-  else if (r.phase === 'playing') for (let j = 0; j < skip; j++) next(r, (q) => !q.place)
+  else if (r.phase === 'playing' && skip) {
+    // A standalone skip and a skip following "next" both bypass the next eligible seat.
+    const eligible = (q, j) => !q.place && !r.board.folded.includes(j)
+    const queue = r.board.queue
+    if (r.turn === i && !queue.length) next(r, eligible)
+    if (queue[0] === i && r.turn === i) {
+      requireMove(queue.length > 1, 'La file se termine avec ce joueur.')
+      queue.shift()
+    }
+    for (let j = 0; j < skip; j++) {
+      if (queue.length) {
+        requireMove(
+          queue.length > 1,
+          'Prévois une fin de phase avant de sauter le dernier joueur de la file.',
+        )
+        r.log.push(r.players[queue.shift()].name + ' saute son tour.')
+        r.turn = queue[0]
+      } else {
+        r.log.push(r.players[r.turn].name + ' saute son tour.')
+        next(r, eligible)
+      }
+    }
+  }
 }
 
 function meldChoice(r, p, step) {

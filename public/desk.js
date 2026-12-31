@@ -1,9 +1,10 @@
 export const emblems = {
   zap: 'Éclair',
+  eye: 'Observation',
   'repeat-2': 'Inversion',
   ban: 'Interdit',
   'rotate-ccw': 'Écho',
-  'layers-plus': 'Pioche',
+  'layers-plus': 'Cumul',
   palette: 'Palette',
   flame: 'Flamme',
   snowflake: 'Glace',
@@ -21,17 +22,40 @@ export const emblems = {
   coins: 'Jetons',
 }
 export const effectIcon = {
+  peek: 'eye',
   reverse: 'repeat-2',
   again: 'rotate-ccw',
   skip: 'ban',
   choose: 'palette',
-  nextDraw: 'layers-plus',
+  stackDraw: 'layers-plus',
   tokens: 'coins',
   points: 'gem',
 }
+// Browsers keep the sprite for a day: change the number when the server changes it.
+export const sprite = '/icons.svg?v=2'
 export function glyph(name) {
-  if (!Object.hasOwn(emblems, name) && !['arrow-down-1-0', 'shapes', 'shuffle'].includes(name)) return ''
-  return `<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="/icons.svg#${name}"/></svg>`
+  if (
+    !Object.hasOwn(emblems, name) &&
+    ![
+      'arrow-down-1-0',
+      'shapes',
+      'shuffle',
+      'hand',
+      'eraser',
+      'hash',
+      'flag',
+      'inbox',
+      'hand-coins',
+      'trophy',
+      'users',
+      'circle-stop',
+      'arrow-right',
+      'arrow-left',
+      'layers',
+    ].includes(name)
+  )
+    return ''
+  return `<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="${sprite}#${name}"/></svg>`
 }
 export function ordered(hand, mode) {
   if (Array.isArray(mode)) {

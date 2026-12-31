@@ -1,19 +1,32 @@
 import { format, formats, available, possible, minimum, required, modeName } from './teams.js'
 import { syncLinks, moveRule } from './arrange.js'
-import { palette, paintAt, universal } from './policy.js'
-import { emblems, glyph } from './desk.js'
+import {
+  palette,
+  universal,
+  stackId,
+  canStack,
+  disputeConditions,
+  criteriaOf,
+  targetedEffect,
+  outcomeOps,
+} from './policy.js'
+import { emblems } from './desk.js'
 import { workshop } from './workshop.js'
 import { icon } from './art.js'
+import { toolbar } from './toolbar.js'
+import { packview } from './packview.js'
+import { wireTokens } from './tokens.js'
+import { priceKeys } from './pack.js'
 import {
   actionAllowed,
+  passes,
+  interrupts,
+  cutMatches,
   testAllowed,
-  parsePoints,
   items,
   events,
   tests,
   actions,
-  types,
-  roles,
   allRanks,
   allSuits,
   deckSize,
@@ -21,17 +34,18 @@ import {
   validate,
   canBot,
 } from './rules.js'
-import { sentence, orderOf, zoneOf, zones, cardOf } from './rulemap.js'
-import { mapHtml, drawLinks, freeZones, sampleCard } from './mapview.js'
+import { disputeText, subLabel, sentence, orderOf, zoneOf, zones, cardOf } from './rulemap.js'
+import { mapHtml, drawLinks, freeZones, sampleCard, choiceBadge } from './mapview.js'
 import { esc } from './html.js'
-import { face } from './scene/faces.js'
 
-const options = (dict, selected) =>
+const richSelect = CSS.supports('appearance', 'base-select') && 'HTMLSelectedContentElement' in window
+const options = (dict, selected, visual) =>
   Object.entries(dict)
-    .map(
-      ([v, label]) =>
-        `<option value="${esc(v)}" ${String(selected) === v ? 'selected' : ''}>${esc(Array.isArray(label) ? label[0] : label)}</option>`,
-    )
+    .map(([v, label]) => {
+      const text = esc(Array.isArray(label) ? label[0] : label)
+      const content = visual ? visual(v) + '<span class="action-name">' + text + '</span>' : text
+      return `<option value="${esc(v)}" ${String(selected) === v ? 'selected' : ''}>${content}</option>`
+    })
     .join('')
 const button = (cmd, label, cls = 'soft', title = '') =>
   `<button type="button" class="${cls}" data-cmd="${cmd}" ${title ? `title="${title}" aria-label="${title}"` : ''}>${label}</button>`
@@ -55,9 +69,9 @@ const choices = (values) => Object.fromEntries(values.map((v) => [v, v]))
 // Links follow the size of the map: one observer for the whole page, moved to the studio in use.
 const watch = new ResizeObserver(([entry]) => drawLinks(entry.target))
 /* `host` is what the page offers: play, save, exit, exportGame, copyGame, importGame, forget, toast, and trial
-   when the game can be tried alone. `id` is the game in Mes jeux, if any. `base` is the last saved state and
-   `prices` the points as they were typed, when coming back to a draft. */
-export function studio(modal, initial, { id, base, prices: typed, model, ...host }) {
+   when the game can be tried alone. `id` is the game in Mes jeux, if any. `base` is the last saved state, when
+   coming back to a draft. */
+export function studio(modal, initial, { id, base, model, ...host }) {
   const { toast } = host
   const complete = (source) => ({
     teamFormat: format(source),
@@ -80,50 +94,19 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
     if (!modes.some((m) => m !== 'solo')) result.shareHands = false
     // Shared hands need the team formats to be named when solo is proposed first.
     else if (result.shareHands && result.teamFormat === 'solo') result.teamFormats ??= modes
-    const allowed = priceOptions()
+    const allowed = priceKeys(cfg)
     result.points = items(result.points)
-      .filter((term) => Object.hasOwn(allowed, term.split('=')[0]))
+      .filter((term) => allowed.includes(term.split('=')[0]))
       .join(' ')
     return result
   }
-  const readPrices = () =>
-    [...parsePoints(cfg.points)].map(([key, v]) => ({
-      key,
-      points: v.points,
-      role: v.key ? '*' : v.protected ? '!' : '',
-    }))
-  const prices = typed ? structuredClone(typed) : readPrices()
-  const updatePrices = () => {
-    cfg.points = prices.map((p) => p.key + '=' + p.points + p.role).join(' ')
-  }
-  const priceOptions = () =>
-    Object.fromEntries([
-      ['*', 'Par défaut'],
-      ...allRanks(cfg).map((v) => [v, 'Valeur ' + v]),
-      ...[...items(cfg.suits).map((symbol) => ({ symbol, ranks: cfg.ranks })), ...cfg.extras].flatMap(
-        (g) => items(g.ranks).map((value) => [g.symbol + value, g.symbol + ' ' + value]),
-      ),
-    ])
   let tab = 'rules',
-    sel = null,
-    more = false
+    sel = null
   const rule = () => (sel?.type === 'rule' ? cfg.rules[sel.i] : null)
-  const draft = {
-    name: '',
-    face: '',
-    effect: 'nextDraw',
-    amount: 2,
-    icon: '',
-    copies: 1,
-    neutral: false,
-  }
   const lookup = (path) => {
     const parts = path.split('.'),
       key = parts.pop()
-    const obj = parts.reduce(
-      (o, k) => o[k],
-      parts[0] === 'draft' ? { draft } : parts[0] === 'prices' ? { prices } : cfg,
-    )
+    const obj = parts.reduce((o, k) => o[k], cfg)
     return [obj, key]
   }
   const val = (path) => {
@@ -131,38 +114,47 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
     return obj[k]
   }
   const field = (path, name, kind = 'text', limit = 100, attrs = '') => {
-    const v = path.endsWith('.scope')
-        ? val(path) || 'ordered'
-        : path.endsWith('.icon')
-          ? val(path) || ''
-          : path.endsWith('.if')
-            ? val(path) || 'always'
-            : val(path),
-      a = `data-field="${path}" name="${path}" aria-label="${esc(name || (path === 'title' ? 'Nom du jeu' : { test: 'Condition', op: 'Action', value: 'Valeur', any: 'Combinaison des conditions' }[path.split('.').at(-1)] || path))}" ${attrs}`
+    const [part, key] = lookup(path)
+    const defaults = {
+      scope: 'ordered',
+      icon: '',
+      if: 'always',
+      target: 'next',
+      who: 'challenger',
+      any: false,
+      interrupt: 'off',
+      cutMatch: 'face',
+    }
+    const v = key === 'op' && part[key] === 'stackDraw' ? 'nextDraw' : (part[key] ?? defaults[key]),
+      a = `data-field="${path}" name="${path}" aria-label="${esc(name || (path === 'title' ? 'Nom du jeu' : { test: 'Condition', op: 'Action', value: 'Valeur', effect: 'Conséquence de la contestation', any: 'Combinaison des conditions' }[path.split('.').at(-1)] || path))}" ${attrs}`
     if (kind === 'toggle')
       return `<label class="toggle"><input type="checkbox" ${a} ${v ? 'checked' : ''}>${name}</label>`
     let input
-    if (typeof kind === 'object')
-      input = `<select ${a}>${Object.hasOwn(kind, String(v)) ? '' : '<option selected disabled value="">Choisir…</option>'}${options(kind, v)}</select>`
-    else if (kind === 'area') input = `<textarea rows="3" maxlength="${limit}" ${a}>${esc(v)}</textarea>`
+    if (typeof kind === 'object') {
+      const mode =
+        key === 'op' || key === 'effect'
+          ? key
+          : attrs === 'data-criterion'
+            ? 'condition'
+            : key === 'value' && part.test === 'card'
+              ? 'card'
+              : null
+      const visual = richSelect && mode ? (id) => choiceBadge(mode, id, part, cfg) : null
+      const placeholder = Object.hasOwn(kind, String(v))
+        ? ''
+        : '<option selected disabled value="">Choisir…</option>'
+      const current = visual ? '<button type="button"><selectedcontent></selectedcontent></button>' : ''
+      input = `<select ${a} ${visual ? 'class="action-choice"' : ''}>${current}${placeholder}${options(kind, v, visual)}</select>`
+    } else if (kind === 'area')
+      input = `<textarea rows="3" maxlength="${limit}" ${a}>${esc(v)}</textarea>`
     else
-      input = `<input type="${kind}" value="${esc(v ?? '')}" ${a} ${kind === 'number' ? 'min="0" max="' + limit + '"' : 'maxlength="' + limit + '"'}>`
+      input = `<input type="${kind}" value="${esc(v ?? '')}" ${a} ${kind === 'number' ? `min="${part.op === 'peek' ? 1 : 0}" max="` + limit + '"' : 'maxlength="' + limit + '"'}>`
     return name ? `<label>${name}${input}</label>` : input
   }
   const num = (path, name, max) => field(path, name, 'number', max)
   const phaseOptions = () => Object.fromEntries(cfg.phases.map((p) => [p.id, p.name]))
   const pair = (...els) => '<div class="grid-fields">' + els.join('') + '</div>'
   const toggle = (k, n) => field(k, n, 'toggle')
-  function deckSample() {
-    const ranks = items(cfg.ranks),
-      suits = items(cfg.suits)
-    const examples = [0, 1, 2].map((j) => {
-      const suit = [1, 0, 2][j] % Math.max(1, suits.length)
-      const value = ranks[[0, ranks.length - 2, Math.floor(ranks.length / 2)][j]] || ranks[0] || '?'
-      return face({ suit, symbol: suits[suit] || '?', value }, cfg)
-    })
-    return `<div class="demo-cards">${examples.join('')}</div><strong>${deckSize(cfg)} cartes dans le paquet</strong>`
-  }
   function problem() {
     if (cfg.teamFormats && !possible(cfg).some((m) => cfg.teamFormats.includes(m)))
       return 'Autorise au moins un format de jeu possible avec ce nombre de joueurs.'
@@ -178,6 +170,255 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
     }
     return ''
   }
+  function announcementEditor() {
+    const a = cfg.announcement
+    if (!a)
+      return (
+        '<p>Demande une annonce quand une pose laisse exactement le nombre de cartes choisi.</p>' +
+        button('callOn', 'Activer l’annonce', 'key')
+      )
+    return `<section class="block">
+      <small>Prépare l’annonce avant de poser. Elle part seulement si tu atteins le seuil. Piocher annule la préparation.</small>
+      ${field('announcement.label', 'Texte à annoncer', 'text', 32)}
+      ${num('announcement.count', 'Cartes restantes après la pose', 50)}
+      ${field('announcement.audience', 'Qui peut signaler ?', { opponents: 'Les adversaires', others: 'Tous les autres joueurs' })}
+      <label>Fin du délai<select name="callDeadline" data-deadline>${options({ next: 'Au prochain coup', timer: 'Après un délai' }, a.seconds ? 'timer' : 'next')}</select></label>
+      ${a.seconds ? num('announcement.seconds', 'Secondes', 120) : '<small>Une coupe ou une pioche acceptée compte comme un coup. Le choix de couleur laisse le délai ouvert.</small>'}
+    </section><section class="block"><h3>Cartes à piocher</h3>
+      ${num('announcement.penalty', 'En cas d’oubli signalé', 99)}
+      ${num('announcement.falsePenalty', 'Pour un faux signalement', 99)}
+      <small>À zéro, impossible de contester une annonce déjà faite.</small>
+      ${button('callOff', 'Désactiver l’annonce', 'key')}
+    </section>`
+  }
+
+  // Keep the drawer state on the effect, independently of its position in the rules.
+  const expanded = new WeakMap()
+  function setOpen(step, key, open) {
+    expanded.set(step, { ...expanded.get(step), [key]: open })
+  }
+  function fold(path, key, label, content, preview = '') {
+    const [step] = lookup(path + 'op')
+    const index = Number(path.split('.').at(-2))
+    const main = key === 'effect' || key === 'sub'
+    const open = expanded.get(step)?.[key] ?? (key === 'effect' && index === 0)
+    const id = 'panel-' + path.replaceAll('.', '-') + key
+    return `<div class="${main ? 'effect-row' : 'effect-option'}">
+      <button type="button" class="fold-control" data-fold="${key}" data-effect-path="${path}op" aria-expanded="${open}" aria-controls="${id}">
+        ${main ? '<span class="effect-index"> ' + (index + 1) + '</span>' : ''}
+        <span class="fold-text"><strong>${esc(label)}</strong>${preview ? '<small>' + esc(preview) + '</small>' : ''}</span>
+        ${icon('down')}
+      </button>
+      <div id="${id}" class="fold-content" ${open ? '' : 'hidden'}>${content}</div>
+    </div>`
+  }
+  function effectLabel(step) {
+    if (['nextDraw', 'stackDraw'].includes(step.op))
+      return 'Faire piocher au suivant' + (Number.isFinite(step.value) ? ' · +' + step.value : '')
+    return sentence({ then: [step], when: [] }, cfg).then
+  }
+  function effectRow(step, path, fields) {
+    const summary = [
+      canStack(step) && 'Cumulable',
+      step.dispute && 'Contestable',
+      step.op === 'stackDraw' && !step.keep && 'Tour sauté',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    const extra =
+      step.op === 'peek'
+        ? field(path + 'target', 'Main du joueur', { next: 'Suivant', previous: 'Précédent' }) +
+          duration(path)
+        : stackFields(step, path)
+    return fold(path, 'effect', effectLabel(step), fields + extra, summary)
+  }
+  const duration = (path) =>
+    field(path + 'value', 'Durée en secondes', 'number', 99, 'inputmode="numeric"')
+  function subEffects(outcome, path) {
+    const list = outcome.then ?? []
+    const catalog = Object.fromEntries(outcomeOps.map((id) => [id, actions[id]]))
+    const rows = list.map((s, i) => {
+      const prefix = path + 'then.' + i + '.'
+      const who =
+        s.op === 'peek'
+          ? { challenger: 'Tu vois la main de l’auteur', actor: 'L’auteur voit ta main' }
+          : { challenger: 'Toi', actor: 'L’auteur de la carte' }
+      const body =
+        field(prefix + 'op', 'Action', catalog) +
+        (targetedEffect(s.op)
+          ? field(prefix + 'who', s.op === 'peek' ? 'Qui regarde ?' : 'Joueur concerné', who)
+          : '') +
+        (s.op === 'peek'
+          ? duration(prefix)
+          : actions[s.op][1]
+            ? num(prefix + 'value', 'Quantité', 99)
+            : '') +
+        button(
+          'sub:' + path.slice(0, -1) + ':' + i,
+          icon('close') + 'Retirer',
+          'remove-sub',
+          'Retirer la sous-action ' + (i + 1),
+        )
+      return fold(prefix, 'sub', subLabel(s), body)
+    })
+    if (list.length < 8)
+      rows.push(button('sub:' + path.slice(0, -1) + ':add', icon('plus') + 'Sous-action', 'add'))
+    return rows.join('')
+  }
+  function disputeFields(d, path) {
+    const labels = disputeConditions(cfg),
+      keys = criteriaOf(d)
+    const prefix = 'criterion:' + path.slice(0, -1) + ':'
+    const criteria = keys
+      .map((key, i) => {
+        const choices = Object.fromEntries(
+          Object.entries(labels).filter(([id]) => id === key || !keys.includes(id)),
+        )
+        const name = i ? 'more.' + (i - 1) : 'condition'
+        return `<div class="criterion">${field(path + name, '', choices, 100, 'data-criterion')}${keys.length > 1 ? button(prefix + i, icon('close'), 'tool', 'Retirer la condition ' + (i + 1)) : ''}</div>`
+      })
+      .join('')
+    const branch = (key, title) => {
+      const prefix = path + key + '.'
+      return `<fieldset class="consequence ${key}"><legend>${title}</legend>
+        ${subEffects(d[key], prefix)}
+        ${field(prefix + 'effect', 'Règlement de la pioche', { return: 'L’auteur pioche l’ajout', accept: 'Tu pioches le total', cancel: 'Annuler la dernière pioche' })}
+        ${d[key].effect === 'cancel' ? '' : num(prefix + 'extra', 'Cartes en plus', 99)}
+        ${toggle(prefix + 'keep', 'Tu gardes ton tour')}
+      </fieldset>`
+    }
+    return `<section class="stack-options dispute">
+      <strong>Contestation justifiée si l’auteur avait…</strong>
+      ${keys.length > 1 ? field(path + 'any', '', { false: 'Toutes les conditions', true: 'Au moins une condition' }) : ''}
+      ${criteria}
+      ${keys.length < Object.keys(labels).length ? button(prefix + 'add', icon('plus') + 'Condition', 'add') : ''}
+      <small>Vérification avant la pose, hors carte jouée. Plusieurs cartes peuvent remplir les conditions. Les sous-actions précèdent le règlement. Le cumul précédent reste dû.</small>
+      ${branch('success', 'Si elle est justifiée')}
+      ${branch('failure', 'Si elle est refusée')}
+    </section>`
+  }
+
+  function stackFields(s, path) {
+    const active = s.op === 'stackDraw'
+    const rule = cfg.rules[Number(path.split('.')[1])]
+    if (!active && (s.op !== 'nextDraw' || rule.on !== 'play' || cfg.phases.length)) return ''
+    if (
+      !active &&
+      (!cfg.turns ||
+        !cfg.replace ||
+        cfg.min < 2 ||
+        rule.when.length !== 1 ||
+        rule.when[0].test !== 'card' ||
+        rule.when[0].not)
+    )
+      return '<small>Pour cumuler ou contester, utilise une seule condition « Carte action », le tour par tour, une défausse remplacée et au moins deux joueurs.</small>'
+    const option = (key, label, checked) =>
+      `<label class="toggle"><input type="checkbox" name="${path}${key}" data-reaction="${key}" data-path="${path}op" ${checked ? 'checked' : ''}>${label}</label>`
+    const count = canStack(s) ? s.replies.length + Number(s.same) : 0
+    return `<div class="reaction-switches">${option('cumulative', 'Cumulable', canStack(s))}${option('dispute', 'Contestable', !!s.dispute)}</div>
+      ${canStack(s) ? fold(path, 'cumulative', 'Réponses autorisées', replyFields(s, path, rule.when[0]?.value), count ? count + (count === 1 ? ' action' : ' actions') + (s.optional ? ' · au choix' : ' · réponse obligatoire') : 'Aucune') : ''}
+      ${active ? toggle(path + 'keep', 'Pouvoir jouer après la pénalité') : ''}
+      ${s.dispute ? fold(path, 'dispute', 'Contestation', disputeFields(s.dispute, path + 'dispute.'), disputeText(cfg, s.dispute)) : ''}`
+  }
+  function replyFields(s, path, source) {
+    const eligible = new Set(cfg.rules.filter((r) => !r.off && r.then.some(canStack)).map(stackId))
+    const none = !s.same && !s.replies.length
+    const cards = cfg.actionCards.filter(
+      (c) => (c.id !== source && eligible.has(c.id)) || s.replies.includes(c.id),
+    )
+    const rows = cards
+      .map((c) => {
+        const checked = s.replies.includes(c.id)
+        const ok = eligible.has(c.id) && c.id !== source
+        return `<label class="toggle reply-card"><input type="checkbox" name="${path}reply-${esc(c.id)}" data-reply="${esc(c.id)}" data-path="${path}replies" ${checked ? 'checked' : ''} ${!ok && !checked ? 'disabled' : ''}>
+        <span class="reply-preview">${sampleCard({ test: 'card', value: c.id }, cfg)}</span>
+        <span>${esc(c.name)}${ok ? '' : '<small>Activer le cumul sur cette carte</small>'}</span></label>`
+      })
+      .join('')
+    const missing = s.replies
+      .filter((id) => !cards.some((c) => c.id === id))
+      .map(
+        (id) =>
+          `<label class="toggle alert"><input type="checkbox" checked name="${path}reply-${esc(id)}" data-reply="${esc(id)}" data-path="${path}replies">Carte retirée · décocher</label>`,
+      )
+      .join('')
+    return `<section class="stack-options">
+      ${none ? '<small>Aucune réponse autorisée. Cette carte peut finir un cumul.</small>' : ''}
+      ${toggle(path + 'same', 'Même action')}
+      ${missing}${rows}<small>Pour proposer une autre carte ici, coche aussi « Cumulable » sur sa pioche.</small>
+      ${none ? '' : toggle(path + 'optional', 'Réponse facultative') + '<small>Si tu décoches, le joueur doit répondre quand il le peut.</small>'}
+    </section>`
+  }
+  function resetReaction(s) {
+    for (const k of ['same', 'replies', 'keep', 'optional', 'noStack', 'dispute']) delete s[k]
+  }
+  function changeReaction(el) {
+    // Undo restores both the draw and other cards that allowed it as a reply.
+    const { path, reaction } = el.dataset
+    const rule = cfg.rules[Number(path.split('.')[1])]
+    const [s] = lookup(path)
+    const old = structuredClone(rule.then)
+    const source = stackId(rule)
+    const cumulative = reaction === 'cumulative' ? el.checked : canStack(s)
+    const contestable = reaction === 'dispute' ? el.checked : !!s.dispute
+    if (!cumulative && !contestable) {
+      if (!s.keep) {
+        if (rule.then.length >= 8) {
+          el.checked = true
+          return toast('Libère une place pour rétablir le saut de tour.')
+        }
+        rule.then.splice(rule.then.indexOf(s) + 1, 0, { op: 'skip' })
+      }
+      resetReaction(s)
+      s.op = 'nextDraw'
+    } else {
+      if (s.op === 'nextDraw') {
+        const skip = rule.then.findIndex((t) => t.op === 'skip')
+        if (skip >= 0) rule.then.splice(skip, 1)
+        Object.assign(s, { op: 'stackDraw', same: true, replies: [], optional: true, keep: skip < 0 })
+      }
+      if (!cumulative) Object.assign(s, { noStack: true, same: false, replies: [], optional: true })
+      else if (s.noStack) {
+        delete s.noStack
+        s.same = true
+      }
+      if (contestable)
+        s.dispute ??= {
+          condition: 'suit',
+          success: { effect: 'return', extra: 0, keep: true },
+          failure: { effect: 'accept', extra: 2, keep: false },
+        }
+      else delete s.dispute
+    }
+    if (el.checked) setOpen(s, reaction, true)
+    else {
+      const removed = []
+      if (
+        source &&
+        reaction === 'cumulative' &&
+        !cfg.rules.some((r) => !r.off && stackId(r) === source && r.then.some(canStack))
+      ) {
+        for (const other of cfg.rules)
+          for (const t of other.then) {
+            if (!canStack(t) || !t.replies.includes(source)) continue
+            removed.push([t, t.replies])
+            t.replies = t.replies.filter((id) => id !== source)
+          }
+      }
+      notice = [
+        removed.length ? 'Cumul désactivé · carte retirée des réponses' : 'Option désactivée',
+        () => {
+          if (cfg.rules.includes(rule)) {
+            rule.then = old
+            for (const [t, replies] of removed) t.replies = replies
+            render()
+          }
+        },
+      ]
+    }
+    render()
+  }
+
   function parts(r, group) {
     const isIf = group === 'when',
       key = isIf ? 'test' : 'op'
@@ -185,6 +426,9 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
       Object.entries(isIf ? tests : actions).filter(
         ([id]) =>
           (isIf ? testAllowed : actionAllowed)(r.on, id) &&
+          id !== 'stackDraw' &&
+          (id !== 'matchNext' || !cfg.phases.length || r.then.some((a) => a.op === id)) &&
+          (id !== 'repeatRank' || !cfg.phases.length || r.when.some((c) => c.test === id)) &&
           (isIf ||
             cfg.phases.length ||
             !['go', 'advance'].includes(id) ||
@@ -197,7 +441,7 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
     return r[group]
       .map((part, i) => {
         const path = 'rules.' + sel.i + '.' + group + '.' + i + '.',
-          kind = dict[part[key]][1]
+          kind = dict[part[key] === 'stackDraw' ? 'nextDraw' : part[key]][1]
         const param =
           kind === 'card'
             ? Object.fromEntries(linked().map((a) => [a.id, a.name]))
@@ -208,33 +452,37 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
                 : kind === 'suit'
                   ? choices(allSuits(cfg))
                   : null
-        return `<div class="part">${isIf ? button('not:' + i, part.not ? 'Sauf' : 'Si', 'polarity ' + (part.not ? 'negative' : ''), 'Inverser la condition') : ''}
+        const row = `<div class="part">${isIf ? button('not:' + i, part.not ? 'Sauf' : 'Si', 'polarity ' + (part.not ? 'negative' : ''), 'Inverser la condition') : ''}
     ${field(path + key, '', dict)}
-    ${param ? field(path + 'value', '', param) : kind ? num(path + 'value', '', kind === 'amount' ? 99 : 9999) : ''}
+    ${param ? field(path + 'value', '', param) : kind && part.op !== 'peek' ? num(path + 'value', '', kind === 'amount' ? 99 : 9999) : ''}
     ${step(group, i)}</div>`
+        return isIf ? row : effectRow(part, path, row)
       })
       .join('')
   }
   function ruleEditor(r) {
     const path = 'rules.' + sel.i + '.',
-      guard = r.on === 'guard',
-      n = orderOf(cfg.rules, sel.i),
-      last = cfg.rules.filter((x) => !universal(x)).length
-    const shift = (cmd, name, blocked) =>
-      `<button type="button" class="key" data-cmd="${cmd}" ${blocked ? 'disabled' : ''}>${name}</button>`
+      guard = r.on === 'guard'
     return `${r.detached ? '<p class="alert">Une carte liée a été retirée. Restaure-la ou choisis une autre cible pour réactiver cette règle.</p>' : ''}
-  ${field(path + 'on', 'Quand', events)}
+  <section class="moment">${field(path + 'on', 'Quand', events)}
+  ${cfg.phases.length || r.phase ? field(path + 'phase', 'Pendant', { '': 'Toutes les phases', ...phaseOptions() }) : ''}</section>
   <section class="logic"><div class="row"><h3>${guard ? 'Autoriser si' : 'Si'}</h3>${r.when.length > 1 ? field(path + 'any', '', { false: 'Toutes les conditions', true: 'Au moins une condition' }) : ''}</div>
   ${parts(r, 'when') || '<p>À chaque fois.</p>'}
   ${button('more:when', icon('plus') + 'Condition', 'add')}</section>
   ${guard ? '<p>Toutes les limites actives doivent être respectées pour poser.</p>' : `<section class="logic then"><h3>Alors</h3>${parts(r, 'then')}${button('more:then', icon('plus') + 'Action', 'add')}</section>`}
-  <details ${more ? 'open' : ''}><summary>Plus d’options</summary><div class="options">
-  ${field(path + 'name', 'Nom de la règle', 'text', 56)}
-  ${guard ? '' : field(path + 'scope', 'Ordre d’exécution', { ordered: 'Dans l’ordre, puis continuer', first: 'Prioritaire : arrêter après cette règle', global: 'Universelle : hors de l’ordre' })}
-  ${cfg.phases.length || r.phase ? field(path + 'phase', 'Pendant', { '': 'Toutes les phases', ...phaseOptions() }) : ''}
-  ${r.on === 'play' && !r.when.some((v) => v.test === 'card') ? field(path + 'icon', 'Pictogramme de la carte', { '': 'Automatique', ...emblems }) : ''}
-  ${toggle(path + 'off', 'Désactiver cette règle')}</div></details>
-  <div class="keys">${n ? shift('up', 'Avancer', n === 1) + shift('down', 'Reculer', n === last) : ''}${button('clone', 'Dupliquer', 'key')}${button('delete', 'Supprimer', 'key')}</div>`
+  ${guard ? '' : `<section class="block">${field(path + 'scope', 'Et après cette règle', { ordered: 'Continuer avec les suivantes', first: 'S’arrêter là : règle prioritaire', global: 'Toujours l’appliquer, hors de l’ordre' })}</section>`}
+  <section class="block"><h3>Présentation</h3>${field(path + 'name', 'Nom', 'text', 56)}
+  ${r.on === 'play' && !r.when.some((v) => v.test === 'card') ? field(path + 'icon', 'Pictogramme', { '': 'Automatique', ...emblems }) : ''}</section>`
+  }
+  function ruleTools(r) {
+    const at = orderOf(cfg.rules, sel.i),
+      total = cfg.rules.filter((x) => !universal(x)).length
+    return toolbar({
+      order: at && { at, total, less: 'up', more: 'down', names: ['Avancer', 'Reculer'] },
+      power: { cmd: 'power', on: !r.off },
+      copy: 'clone',
+      drop: 'delete',
+    })
   }
   const teamOptions = () => {
     const open = possible(cfg),
@@ -248,172 +496,81 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
         return `<label class="toggle"><input type="checkbox" name="format-${m}" data-format="${m}" ${fits && chosen.includes(m) ? 'checked' : ''} ${fits ? '' : 'disabled'}>${modeName(m)}${why}</label>`
       })
       .join('')}</fieldset>
-    ${Object.keys(modes).length > 1 ? `<label>Format proposé d’abord<select name="teamFormat" data-field="teamFormat">${options(modes, output().teamFormat)}</select></label><p>L’hôte peut choisir un autre format autorisé dans le salon.</p>` : ''}
-    ${Object.keys(modes).some((m) => m !== 'solo') ? toggle('shareHands', 'Voir les cartes de ses coéquipiers') + '<p>Les mains jouées à l’aveugle restent cachées. Les scores d’une équipe s’additionnent.</p>' : ''}`
+    ${Object.keys(modes).length > 1 ? `<label>Format proposé d’abord<select name="teamFormat" data-field="teamFormat">${options(modes, output().teamFormat)}</select></label><p>L’hôte peut choisir un autre format autorisé dans le salon.</p>` : ''}`
   }
-  const tableEditor = () => `${field('title', 'Nom du jeu', 'text', 40)}
-    ${pair(num('min', 'Joueurs min.', 8), num('max', 'Joueurs max.', 8))}
-    <div class="formats">${teamOptions()}</div>
-    ${toggle('turns', 'Jouer chacun son tour')}`
+  function turnsEditor() {
+    const enabled = cfg.interrupt && cfg.interrupt !== 'off'
+    const retiring = ['hand', 'forfeit'].includes(cfg.pass)
+    if (!enabled && !retiring && cfg.phases.length && !cfg.phases.some((p) => p.normal))
+      return '<p>Les coups de chaque phase déterminent qui passe ou se couche. Utilise « Se retirer de la manche » pour exclure un joueur des mises suivantes.</p>'
+    if (!cfg.turns && !enabled && !retiring) return '<p>En jeu simultané, tout le monde peut jouer.</p>'
+    const standard = cfg.replace && !cfg.phases.length && cfg.min >= 2
+    const modes =
+      standard || retiring
+        ? { ...passes, forfeit: 'Déclarer forfait' }
+        : { none: passes.none, turn: passes.turn, round: passes.round }
+    return (
+      field('pass', 'Passer ou se coucher', modes) +
+      (cfg.pass === 'forfeit'
+        ? '<small>Le forfait donne immédiatement la victoire aux adversaires.</small>'
+        : cfg.pass === 'hand'
+          ? '<small>Tu restes dans le salon et reviens à la prochaine distribution.</small>'
+          : '') +
+      (standard || enabled
+        ? field('interrupt', 'Coupe hors tour', {
+            off: interrupts.off,
+            cutter: 'Après le joueur qui coupe',
+            origin: 'Après la première pose',
+          }) +
+          (enabled
+            ? field('cutMatch', 'Quelle carte peut couper ?', cutMatches) +
+              '<small>' +
+              esc(interrupts[cfg.interrupt]) +
+              '. Pose une seule carte avant la réponse du joueur suivant. Les conditions de pose restent actives.' +
+              (cfg.cutMatch !== 'rank'
+                ? ' Pour une carte identique, prévois plusieurs exemplaires dans Cartes.'
+                : '') +
+              '</small>'
+            : '')
+        : '<small>Pour couper, utilise le tour par tour avec au moins deux joueurs et une pile remplacée à chaque pose, sans phases.</small>')
+    )
+  }
+  const tableEditor = () => `${pair(num('min', 'Joueurs min.', 8), num('max', 'Joueurs max.', 8))}
+    <div class="formats">${teamOptions()}</div>`
   const heading = () =>
-    ({
-      table: () => 'Autour de la table',
-      rule: () => rule().name,
-      starter: () => 'Phases de jeu',
-      opening: () => 'Préparation',
-      phase: () => cfg.phases[sel.i].name,
-      move: () => cfg.phases[sel.i].moves[sel.j].name,
-    })[sel.type]() || 'Sans nom'
+    (view.owns(sel)
+      ? view.panel(sel)[0]
+      : {
+          turns: () => 'Tours, passes et coupes',
+          hands: () => 'Mains des coéquipiers',
+          announcement: () => 'Annonce obligatoire',
+          table: () => 'Autour de la table',
+          rule: () => rule().name,
+          starter: () => 'Phases de jeu',
+          opening: () => 'Préparation',
+          phase: () => cfg.phases[sel.i].name,
+          move: () => cfg.phases[sel.i].moves[sel.j].name,
+        }[sel.type]()) || 'Sans nom'
   function drawer() {
     const r = rule()
     const picture = r && cardOf(r) && sampleCard(cardOf(r), cfg)
-    const body = { table: tableEditor, rule: () => ruleEditor(r), ...flow.editors }[sel.type](sel)
+    const body = view.owns(sel)
+      ? view.panel(sel)[1]
+      : {
+          turns: () => toggle('turns', 'Jouer chacun son tour') + turnsEditor(),
+          hands: () =>
+            toggle('shareHands', 'Voir les cartes de ses coéquipiers') +
+            '<p>Les mains jouées à l’aveugle restent cachées. Les scores d’une équipe s’additionnent.</p>',
+          announcement: announcementEditor,
+          table: tableEditor,
+          rule: () => ruleEditor(r),
+          ...flow.editors,
+        }[sel.type](sel)
+    const tools = view.owns(sel)
+      ? view.panel(sel)[2]
+      : { rule: () => ruleTools(r), ...flow.tools }[sel.type]?.(sel)
     return `<button type="button" class="scrim" data-cmd="close" tabindex="-1" aria-label="Fermer l’éditeur"></button>
-    <aside class="drawer" aria-label="Modifier"><header>${picture ? `<span class="picture">${picture}</span>` : ''}<h2 tabindex="-1">${esc(heading())}</h2>${button('close', icon('close'), 'ghost', 'Fermer')}</header>${body}</aside>`
-  }
-  function actionRule(id) {
-    const effect = { op: draft.effect }
-    if (actions[draft.effect][1] === 'amount') effect.value = draft.amount
-    return {
-      ...blankRule(cfg),
-      name: draft.name.trim() + ' · ' + actions[draft.effect][0],
-      when: [{ test: 'card', value: id }],
-      then: [effect],
-    }
-  }
-  function newCard(id) {
-    return {
-      id,
-      name: draft.name.trim() || 'Action',
-      icon: draft.icon,
-      ...(draft.face
-        ? { face: draft.face, copies: 1 }
-        : { copies: draft.copies, neutral: draft.neutral }),
-    }
-  }
-  function actionSample() {
-    const a = newCard('sample'),
-      r = actionRule(a.id)
-    const temp = { ...cfg, actionCards: [a], rules: [r] }
-    const sample = {
-      value: a.face || a.name,
-      actionId: a.id,
-      symbol: a.neutral ? '' : items(cfg.suits)[0] || '?',
-      suit: 0,
-      type: a.neutral ? 'wild' : 'action',
-    }
-    const count = (a.neutral ? 1 : items(cfg.suits).length) * (a.copies || 0)
-    return `<div class="action-sample">${face(sample, temp)}<div><strong>${esc(a.name)}</strong><p>${a.face ? 'Effet sur les ' + esc(a.face) + ' du paquet' : count + ' exemplaire' + (count === 1 ? '' : 's') + ' · ' + (a.neutral ? 'Joker sans couleur' : cfg.colors ? 'Toutes les couleurs' : 'Toutes les familles')}</p><small>${esc(sentence(r, temp).then)}</small></div></div>`
-  }
-  function action() {
-    const ops = Object.fromEntries(
-      ['nextDraw', 'selfDraw', 'skip', 'reverse', 'again', 'choose', 'points', 'tokens', 'clear'].map(
-        (k) => [k, actions[k]],
-      ),
-    )
-    return `<div class="sheet maker"><div class="row"><h3>Créer une carte action</h3>${button('tab:deck', icon('back') + 'Cartes')}</div>
-      <div class="sample-wrap">${actionSample()}</div>
-      ${pair(field('draft.name', 'Nom de l’action', 'text', 24, 'placeholder="Ex. Tempête"'), field('draft.effect', 'Après une pose', ops), actions[draft.effect][1] ? num('draft.amount', 'Quantité', 99) : '')}
-      ${
-        cfg.colors
-          ? ''
-          : field('draft.face', 'Support de l’action', {
-              '': 'Nouvelle carte',
-              ...Object.fromEntries(
-                items(cfg.ranks)
-                  .filter((rank) => !cfg.actionCards.some((a) => a.face === rank))
-                  .map((rank) => [rank, 'Carte existante · ' + rank]),
-              ),
-            })
-      }
-      ${draft.face ? '' : pair(num('draft.copies', draft.neutral ? 'Exemplaires' : cfg.colors ? 'Exemplaires par couleur' : 'Exemplaires par famille', 6), toggle('draft.neutral', 'Joker sans couleur'))}
-      <div><strong>Pictogramme</strong><div class="symbols">${Object.entries({ '': 'Auto', ...emblems })
-        .map(
-          ([k, name]) =>
-            `<button type="button" class="soft" data-cmd="symbol:${k}" title="${name}" aria-label="${name}" aria-pressed="${draft.icon === k}">${k ? glyph(k) : 'Auto'}</button>`,
-        )
-        .join('')}</div></div>
-      <small>La règle s’ajoute à la carte des règles, où tu pourras la compléter. Avec des phases, un coup doit déclencher une pose.</small>
-      ${button('make', icon('plus') + 'Ajouter au jeu', 'primary')}</div>`
-  }
-  function swatches() {
-    return cfg.colors
-      ? items(cfg.suits)
-          .slice(0, 8)
-          .map(
-            (s, i) =>
-              `<label class="pigment"><input type="color" name="palette.${i}" data-field="palette.${i}" value="${paintAt(cfg, i)}">${esc(s)}</label>`,
-          )
-          .join('')
-      : ''
-  }
-  function actionShelf() {
-    return cfg.actionCards
-      .map((a, i) => {
-        const ruleIndex = cfg.rules.findIndex((r) =>
-          r.when.some((t) => t.test === 'card' && t.value === a.id),
-        )
-        const key = 'actionCards.' + i + '.'
-        return `<div class="action-entry"><div class="row"><strong>${esc(a.name)}${a.face ? ' · ' + esc(a.face) + (allRanks(cfg).includes(a.face) ? '' : ' (absente)') : ''}</strong>
-       <div class="actions">${ruleIndex >= 0 ? button('linked:' + ruleIndex, 'Voir la règle') : ''}${step('actionCards', i)}</div></div>
-       ${pair(field(key + 'name', 'Nom', 'text', 24), field(key + 'icon', 'Icône', { '': 'Automatique', ...emblems }), a.face ? '' : num(key + 'copies', a.neutral ? 'Exemplaires' : cfg.colors ? 'Par couleur' : 'Par famille', 6))}
-       ${a.face ? '' : toggle(key + 'neutral', 'Joker sans couleur')}</div>`
-      })
-      .join('')
-  }
-  function deck() {
-    return `<div class="sheet"><div class="deck-sample">${deckSample()}</div><div class="row"><h3>Paquet de base</h3>${button('tab:action', glyph('zap') + 'Carte action')}</div>${field('ranks', cfg.colors ? 'Numéros ordinaires' : 'Valeurs, de la plus faible à la plus forte', 'text', 250)}
-  <small>Sépare les éléments par des espaces. Retirer une valeur désactive les règles qui en dépendent.</small>
-  ${pair(field('suits', cfg.colors ? 'Noms des couleurs' : 'Familles ou symboles', 'text', 100), num('copies', 'Exemplaires', 6))}
-  ${toggle('colors', 'Jouer par couleur')}
-  ${cfg.colors ? `<div class="row"><h3>Palette</h3>${button('resetPalette', 'Réinitialiser')}</div><div class="swatches">${swatches()}</div>` : ''}
-  <div class="row"><h3>Cartes action</h3>${button('tab:action', glyph('zap') + 'Créer')}</div>
-  ${actionShelf()}
-  <div class="row"><h3>Familles spéciales</h3>${button('more:extras', icon('plus') + 'Ajouter')}</div>
-  ${cfg.extras
-    .map(
-      (
-        g,
-        i,
-      ) => `<div class="box">${pair(field('extras.' + i + '.symbol', 'Symbole', 'text', 10), field('extras.' + i + '.type', 'Rôle', types), num('extras.' + i + '.copies', 'Copies', 6))}
-    <div class="row">${field('extras.' + i + '.ranks', 'Valeurs', 'text', 250)}${step('extras', i)}</div></div>`,
-    )
-    .join('')}
-  <small>Un atout bat les familles ordinaires. L’excuse dispense de fournir. Un joker peut déclencher une règle de ton choix.</small></div>`
-  }
-  function setup() {
-    return `<div class="sheet"><h3>Seuil commun</h3>
-    ${num('limit', 'Valeur du seuil', 999)}
-    <small>Une quantité liée au seuil change avec cette valeur. Les phases peuvent aussi la comparer au score, au total de la main ou au nombre de plis.</small>
-    <h3>Distribution</h3>
-   ${pair(num('hand', 'Cartes par joueur', 50), num('tokens', 'Jetons par joueur', 9999))}
-   <small>Avec 0 carte par joueur, tout le paquet est distribué après mise en réserve.</small>
-   ${pair(num('reserve', 'Cartes en réserve', 30), num('reduceAt', 'Diviser par deux dès (joueurs)', 8))}
-   ${num('exchange', 'Échanges selon le classement précédent', 5)}
-   <small>0 désactive l’option. Avec 2, le premier et le dernier échangent deux cartes, le deuxième et l’avant-dernier une.</small>
-   <h3>Déroulement</h3>${field('pass', 'Passer son tour', { none: 'Interdit', turn: 'Pour un tour', round: 'Jusqu’à la relance' })}
-   ${toggle('flip', 'Retourner une première carte')}${toggle('replace', 'Remplacer la pile à chaque pose')}${toggle('draw', 'Autoriser la pioche')}${toggle('recycle', 'Recycler la défausse')}${toggle('collect', 'Laisser les joueurs ramasser les plis')}
-   ${field('notes', 'Consignes pour les joueurs', 'area', 900)}<small>Ce texte est informatif. Les règles et les phases gèrent le jeu.</small></div>`
-  }
-  function contracts() {
-    return `<div class="sheet"><div class="row"><h3>Enchères</h3>${button('more:auction', icon('plus') + 'Contrat')}</div>
-  <small>Ajoute des contrats dans l’ordre croissant pour ouvrir les enchères avant la première pose.</small>
-  ${cfg.auction.map((a, i) => `<div class="box">${pair(field('auction.' + i + '.name', 'Contrat', 'text', 24), num('auction.' + i + '.factor', 'Multiplicateur', 50))}<div class="row">${field('auction.' + i + '.stock', 'Réserve', roles)}${step('auction', i)}</div></div>`).join('')}
-  ${num('partnerAt', 'Appeler un partenaire dès (joueurs, 0 désactive)', 8)}
-  ${field('trumpRanks', 'Ordre à l’atout (contrats par famille, 4 joueurs)', 'text', 250)}
-  ${field('trumpPoints', 'Points spécifiques à l’atout', 'text', 500)}
-  <div class="row"><h3>Points par carte</h3>${button('price', icon('plus') + 'Valeur')}</div>
-  <small>Une carte précise a priorité sur une valeur générale. Les cartes clés modifient le seuil du contrat et sont protégées de l’écart.</small>
-  ${prices
-    .map(
-      (p, i) => `<div class="price">${field('prices.' + i + '.key', 'Carte', priceOptions())}
-  ${field('prices.' + i + '.points', 'Points', 'number', 999, 'step="0.5"')}
-  ${field('prices.' + i + '.role', 'Rôle', { '': 'Ordinaire', '!': 'Protégée', '*': 'Clé' })}
-  ${button('erase:' + i, icon('close'), 'tool', 'Retirer du barème')}</div>`,
-    )
-    .join('')}
-  ${pair(field('goals', 'Seuils pour 0, 1, 2… clés', 'text', 120), num('baseScore', 'Prime de contrat', 500))}
-  <small>Ajoute l’action « Décompter les scores » pour terminer la manche avec ce barème.</small></div>`
+    <aside class="drawer" aria-label="Modifier"><header>${picture ? `<span class="picture">${picture}</span>` : ''}<h2 tabindex="-1">${esc(heading())}</h2>${button('close', icon('close'), 'ghost', 'Fermer')}</header>${tools || ''}${body}</aside>`
   }
   let notice = null
   // Undo puts the element back without touching what changed since.
@@ -431,13 +588,39 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
       },
     ]
   }
+  function undoable(text, undo, keep) {
+    if (!keep) sel = null
+    notice = [
+      text,
+      () => {
+        undo()
+        sel = null
+        render()
+      },
+    ]
+  }
+  const view = packview(cfg, {
+    field,
+    button,
+    turns: turnsEditor,
+    effectRow,
+    toast,
+    undoable,
+    open: (next, focus) => open(next, focus),
+    render: (focus) => render(focus),
+    find: (s) => $(s),
+  })
+  const page = () => (tab === 'rules' ? mapHtml(cfg, sel) : view.pages[tab](sel))
+  let settle = () => {}
   const flow = workshop(cfg, field, { toast, removed })
   const $ = (s) => modal.querySelector(s)
   const state = () => JSON.stringify(output())
   syncLinks(cfg)
   base ??= state()
   const untouched = JSON.stringify(initial) === JSON.stringify(model)
-  const dirty = () => state() !== base
+  // A value still being typed counts as a change.
+  const typing = () => [...modal.querySelectorAll('[data-new]')].some((el) => el.value.trim())
+  const dirty = () => typing() || state() !== base
   const status = () =>
     id
       ? dirty()
@@ -447,13 +630,45 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
         ? 'Modèle CardMania'
         : 'Ta version, pas encore enregistrée'
   function bar() {
-    const wrong = problem() ? 'disabled' : ''
-    const key = (cmd, symbol, label, cls = '', off = '') =>
-      `<button type="button" class="key ${cls}" data-cmd="${cmd}" aria-label="${label}" title="${label}" ${off}>${icon(symbol)}<span>${label}</span></button>`
+    const key = (cmd, symbol, label, cls = '') =>
+      `<button type="button" class="key ${cls}" data-cmd="${cmd}" aria-label="${label}" title="${label}">${icon(symbol)}<span>${label}</span></button>`
     return `${button('exit', icon('back'), 'ghost', 'Fermer l’atelier')}
-    <div class="game-name"><h2 id="modal-title">${button('table', esc(cfg.title || 'Sans nom'), '', '')}</h2><small>${status()}</small></div>
-    <div class="keys">${host.trial ? key('test', 'users', 'Tester', 'trial', wrong) : ''}${key('play', 'play', 'Jouer avec', '', wrong)}${key('save', 'save', 'Enregistrer', 'main', wrong || (id && !dirty() ? 'disabled' : ''))}
+    <h2 class="game-name">
+      <button type="button" data-cmd="rename" title="Renommer le jeu" aria-labelledby="modal-title" aria-describedby="game-status">
+        <span><span id="modal-title">${esc(cfg.title || 'Sans nom')}</span>${icon('edit')}</span>
+        <small id="game-status"></small>
+      </button>
+    </h2>
+    <div class="keys">${host.trial ? key('test', 'users', 'Tester', 'trial') : ''}${key('play', 'play', 'Jouer avec')}${key('save', 'save', 'Enregistrer', 'main')}
     <button type="button" class="ghost dots" data-cmd="menu" aria-haspopup="true" aria-label="Exporter, importer et autres actions" title="Autres actions">•••</button></div>`
+  }
+  function rename() {
+    // Committing a new card value on blur schedules a redraw of its form.
+    // Finish that redraw first so the new title field keeps focus.
+    if ($('[data-new]')) render()
+    const button = $('.game-name button')
+    button.hidden = true
+    button.insertAdjacentHTML(
+      'afterend',
+      field('title', '', 'text', 40, 'enterkeyhint="done" autocomplete="off"'),
+    )
+    const name = button.nextElementSibling
+    name.onblur = () => {
+      button.hidden = false
+      button.querySelector('#modal-title').textContent = cfg.title || 'Sans nom'
+      name.remove()
+    }
+    name.focus()
+    name.select()
+  }
+  function finishRename(name, cancel) {
+    if (cancel) {
+      cfg.title = name.defaultValue
+      diagnose()
+    }
+    const button = name.previousElementSibling
+    name.blur()
+    button.focus({ preventScroll: true })
   }
   function diagnose() {
     const el = $('.diagnostic'),
@@ -464,6 +679,10 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
       (paused
         ? paused + (paused === 1 ? ' règle désactivée' : ' règles désactivées') + ' · carte retirée'
         : '')
+    // Keep the title input and its selection intact as the draft changes.
+    $('#game-status').textContent = status()
+    for (const key of modal.querySelectorAll('.studio-bar .key'))
+      key.disabled = !!issue || (key.dataset.cmd === 'save' && !!id && !dirty())
     el.classList.toggle('warn', !!text)
     if (el.textContent !== text) el.textContent = text
   }
@@ -480,15 +699,11 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
     focus ??= active?.name
       ? `[name="${active.name}"]`
       : active?.dataset.cmd
-        ? `[data-cmd="${active.dataset.cmd}"]`
-        : null
-    more = $('.drawer details')?.open ?? more
-    const places = ['.map', '.workspace', '.drawer', '.tabs'].map((s) => [
-      s,
-      $(s)?.scrollTop,
-      $(s)?.scrollLeft,
-    ])
-    const shown = tab === 'action' ? 'deck' : tab
+        ? `[data-cmd="${CSS.escape(active.dataset.cmd)}"]`
+        : active?.dataset.key
+          ? `[data-key="${active.dataset.key}"]`
+          : null
+    const places = ['.map', '.drawer', '.tabs'].map((s) => [s, $(s)?.scrollTop, $(s)?.scrollLeft])
     const message = $('#toast')
     modal.className = 'studio'
     modal.innerHTML = `<form class="editor" novalidate><div class="studio-bar">${bar()}</div>
@@ -496,30 +711,29 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
   <div class="tabs">${Object.entries(tabs())
     .map(
       ([key, title]) =>
-        `<button type="button" data-cmd="tab:${key}" ${key === shown ? 'class="active" aria-current="true"' : ''}>${title}</button>`,
+        `<button type="button" data-cmd="tab:${key}" ${key === tab ? 'class="active" aria-current="true"' : ''}>${title}</button>`,
     )
     .join('')}</div>
-  <div class="editor-body">${
-    tab === 'rules'
-      ? `<div class="map">${mapHtml(cfg, sel)}</div>${sel ? drawer() : ''}`
-      : `<div class="workspace">${{ deck, action, setup, contracts }[tab]()}</div>`
-  }</div></form>`
+  <div class="editor-body"><div class="map">${page()}</div>${sel ? drawer() : ''}</div></form>`
     for (const [s, top, left] of places)
       if ($(s)) Object.assign($(s), { scrollTop: top || 0, scrollLeft: left || 0 })
     if (message) modal.append(message)
     diagnose()
     watch.disconnect()
-    if ($('.map')) {
-      drawLinks($('.map'))
-      watch.observe($('.map'))
-    }
+    drawLinks($('.map'))
+    watch.observe($('.map'))
     const form = $('form')
     form.onsubmit = (e) => e.preventDefault()
     form.oninput = input
     form.onclick = click
+    form.onchange = (e) => view.change(e.target)
+    settle = wireTokens(form, view.lists)
     if (focus) {
-      const target = $(focus)
-      const next = target && !target.disabled ? target : $('.drawer h2') || $('.tabs .active')
+      const target = [focus]
+        .flat()
+        .map($)
+        .find((el) => el && !el.disabled)
+      const next = target || $('.drawer h2') || $('.tabs .active')
       next.focus({ preventScroll: true })
     }
     if (notice) toast(...notice)
@@ -528,14 +742,26 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
   // Typing never rebuilds the field in use, nor the button about to be clicked.
   function refresh() {
     syncLinks(cfg)
-    $('.studio-bar').innerHTML = bar()
     diagnose()
-    if ($('.map')) {
-      $('.map').innerHTML = mapHtml(cfg, sel)
-      drawLinks($('.map'))
+    const map = $('.map')
+    if (map.contains(document.activeElement)) renew(map, page())
+    else map.innerHTML = page()
+    drawLinks(map)
+    if (!sel) return
+    $('.drawer h2').textContent = heading()
+    for (const control of modal.querySelectorAll('[data-fold="effect"], [data-fold="sub"]')) {
+      const [step] = lookup(control.dataset.effectPath)
+      control.querySelector('strong').textContent =
+        control.dataset.fold === 'sub' ? subLabel(step) : effectLabel(step)
     }
-    if ($('.drawer')) $('.drawer h2').textContent = heading()
-    if ($('.deck-sample')) $('.deck-sample').innerHTML = deckSample()
+    if (view.owns(sel)) renew($('.drawer'), view.panel(sel)[1])
+  }
+  // Only the parts that show a result change around the field in use.
+  function renew(root, html) {
+    const next = document.createElement('div')
+    next.innerHTML = html
+    const parts = next.querySelectorAll('[data-live]')
+    root.querySelectorAll('[data-live]').forEach((el, i) => parts[i] && el.replaceWith(parts[i]))
   }
   function open(next, focus = '.drawer h2') {
     flow.cancel()
@@ -543,16 +769,18 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
     render(focus)
     $('.drawer').scrollTop = 0
     $('.map [aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    $(focus)?.select?.()
+    $([focus].flat()[0])?.select?.()
   }
   function close() {
-    const back = {
-      rule: 'pick:' + sel.i,
-      phase: 'phase:' + sel.i,
-      move: 'move:' + sel.i + ':' + sel.j,
-    }[sel.type]
+    const back =
+      sel.from ||
+      {
+        rule: 'pick:' + sel.i,
+        phase: 'phase:' + sel.i,
+        move: 'move:' + sel.i + ':' + sel.j,
+      }[sel.type]
     flow.cancel()
-    const target = `.map [data-cmd="${back || sel.type}"]`
+    const target = `.map [data-cmd="${CSS.escape(back || sel.type)}"]`
     sel = null
     render(target)
   }
@@ -579,15 +807,48 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
   function input(e) {
     const el = e.target,
       path = el.dataset.field
+    if (path === 'title') {
+      cfg.title = el.value.trim() || el.defaultValue
+      return diagnose()
+    }
     if (el.classList.contains('find-op')) return flow.filter(el)
+    if ('deadline' in el.dataset) {
+      cfg.announcement.seconds = el.value === 'timer' ? 5 : 0
+      return render()
+    }
+    if (el.dataset.reaction) return changeReaction(el)
+    if (el.dataset.reply) {
+      const [effect] = lookup(el.dataset.path)
+      const ids = new Set(effect.replies)
+      ids[el.checked ? 'add' : 'delete'](el.dataset.reply)
+      effect.replies = [...ids]
+      return render()
+    }
+    if ('drawSetting' in el.dataset) {
+      const policy = (cfg.drawPolicy ??= { when: 'always', after: 'end', limit: 1 })
+      const key = el.dataset.drawSetting
+      policy[key] = key === 'limit' ? el.valueAsNumber : el.value
+      if (key === 'after' && policy.after === 'until') {
+        policy.when = 'blocked'
+        policy.limit = 0
+      }
+      if (policy.after === 'end') policy.limit = 1
+      if (policy.when === 'always' && policy.after === 'end') delete cfg.drawPolicy
+      return key === 'limit' ? refresh() : render()
+    }
     if (el.dataset.format) {
       const chosen = new Set(cfg.teamFormats || possible({ ...cfg, min: 1, max: 8 }))
       chosen[el.checked ? 'add' : 'delete'](el.dataset.format)
       cfg.teamFormats = ['solo', ...formats].filter((m) => chosen.has(m))
       return render()
     }
-    if (!path) return
+    const own = view.input(el)
+    if (own === 'bar') diagnose()
+    if (own === 'live') refresh()
+    if (own === 'draw') render()
+    if (own || !path) return
     const [obj, k] = lookup(path)
+    const previous = obj[k]
     obj[k] =
       el.type === 'checkbox'
         ? el.checked
@@ -596,13 +857,17 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
           : k === 'any'
             ? el.value === 'true'
             : el.value
-    if (path.startsWith('draft.')) {
-      if (['effect', 'neutral', 'face'].includes(k)) render()
-      else $('.sample-wrap').innerHTML = actionSample()
-      return
+    if (path === 'draw' && !obj.draw) delete cfg.drawPolicy
+    if (k === 'op' && previous === 'stackDraw') resetReaction(obj)
+    if (k === 'op') {
+      delete obj.target
+      if (obj.op === 'peek' && !path.includes('.dispute.')) obj.target = 'next'
+      if (path.includes('.dispute.')) {
+        if (targetedEffect(obj.op)) obj.who ??= 'challenger'
+        else delete obj.who
+      }
     }
-    if (k === 'suits' && $('.swatches')) $('.swatches').innerHTML = swatches()
-    if (path.startsWith('prices.')) updatePrices()
+    if (k === 'effect' && obj.effect === 'cancel') obj.extra = 0
     if (k === 'on') {
       if (el.value === 'guard') {
         obj.then = []
@@ -616,6 +881,7 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
         }
       for (const a of obj.then)
         if (!actionAllowed(obj.on, a.op)) {
+          if (a.op === 'stackDraw') resetReaction(a)
           a.op = 'points'
           a.value = 1
         }
@@ -623,6 +889,10 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
     if (k === 'test' || k === 'op') {
       delete obj.value
       const type = (k === 'op' ? actions : tests)[obj[k]][1]
+      if (k === 'op' && obj.op === 'peek') {
+        obj.value = 5
+        return render()
+      }
       if (type)
         obj.value =
           type === 'card'
@@ -635,34 +905,38 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
                   ? allSuits(cfg)[0]
                   : 1
     }
-    if (k === 'colors') draft.face = ''
     if (k === 'off') delete obj.detached
     if (el.type === 'checkbox' || el.tagName === 'SELECT') return render()
     if (['min', 'max'].includes(k)) $('.formats').innerHTML = teamOptions()
     refresh()
   }
-  function replace(next, points) {
+  function replace(next) {
     for (const k of Object.keys(cfg)) delete cfg[k]
     Object.assign(cfg, next)
-    prices.splice(0, prices.length, ...(points || readPrices()))
     sel = null
     render('[data-cmd=menu]')
   }
   function ready() {
-    const issue = draft.name.trim()
-      ? 'Ajoute la carte « ' + draft.name.trim() + ' » au jeu, ou efface son nom.'
-      : problem()
+    const issue = problem()
     if (issue) toast(issue)
     return !issue
   }
   // Everything needed to come back to this draft.
-  const pause = () => ({ cfg: { ...cfg }, prices, id, base })
+  const pause = () => ({ cfg: { ...cfg }, id, base })
   const leave = () => {
     host.remember(pause())
     host.exit(dirty() ? pause() : null)
   }
   modal.onkeydown = (e) => {
-    if (e.key === 'Escape') back(e)
+    if (e.isComposing) return
+    if (e.target.name === 'title' && e.key === 'Enter') {
+      e.preventDefault()
+      return finishRename(e.target, false)
+    }
+    if (e.key === 'Escape') {
+      if (richSelect && $('.action-choice:open')) return
+      back(e)
+    }
   }
   // The back gesture of a phone arrives here without any key.
   modal.oncancel = (e) => {
@@ -670,6 +944,9 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
   }
   function back(e) {
     e.preventDefault()
+    const name = $('.game-name input')
+    if (name) return finishRename(name, true)
+    settle()
     const menu = $('.more-menu')
     if (menu) {
       menu.remove()
@@ -681,13 +958,56 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
     else leave()
   }
   function click(e) {
+    const control = e.target.closest('[data-fold]')
+    if (control) {
+      const [step] = lookup(control.dataset.effectPath)
+      const open = control.getAttribute('aria-expanded') !== 'true'
+      setOpen(step, control.dataset.fold, open)
+      control.setAttribute('aria-expanded', String(open))
+      control.nextElementSibling.hidden = !open
+      return
+    }
     const el = e.target.closest('[data-cmd]'),
       menu = $('.more-menu')
     if (menu && (!el || !menu.contains(el))) menu.remove()
     if (!el || (menu && menu.from === el.dataset.cmd)) return
     menu?.remove()
+    settle()
+    if (view.click(el.dataset.cmd)) return
     const [cmd, arg, index2] = el.dataset.cmd.split(':'),
       r = rule()
+    if (cmd === 'criterion' || cmd === 'sub') {
+      const owner = val(arg)
+      const index = Number(index2)
+      if (cmd === 'criterion') {
+        const keys = criteriaOf(owner)
+        if (index2 === 'add') {
+          const key = Object.keys(disputeConditions(cfg)).find((k) => !keys.includes(k))
+          if (!key) return
+          keys.push(key)
+        } else keys.splice(index, 1)
+        owner.condition = keys.shift()
+        owner.more = keys
+        owner.any ??= false
+        if (!keys.length) delete owner.any
+        const focus = keys.length ? 'more.' + (keys.length - 1) : 'condition'
+        render('[name="' + arg + '.' + focus + '"]')
+      } else {
+        const list = (owner.then ??= [])
+        if (index2 === 'add') {
+          if (list.length >= 8) return
+          const sub = { op: 'peek', value: 5, who: 'challenger' }
+          list.push(sub)
+          setOpen(sub, 'sub', true)
+          render('[name="' + arg + '.then.' + (list.length - 1) + '.op"]')
+        } else {
+          list.splice(index, 1)
+          render('[data-cmd="sub:' + arg + ':add"]')
+        }
+      }
+      document.activeElement?.scrollIntoView({ block: 'nearest' })
+      return
+    }
     if (cmd === 'flow') {
       const next = flow.click(arg, index2, sel, modal)
       const edit = '.drawer label input'
@@ -697,17 +1017,47 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
       } else if (next !== sel)
         open(
           next,
-          ['phase', 'more', 'copy', 'duplicate'].includes(arg) ? edit : `[data-cmd="flow:${arg}"]`,
+          ['phase', 'more', 'copy', 'duplicate'].includes(arg)
+            ? edit
+            : [arg, 'earlier', 'later'].map((x) => `[data-cmd="flow:${x}"]`),
         )
       else render(arg === 'use' ? '.add-op' : flow.choosing() ? '.find-op' : undefined)
       if (flow.choosing()) $('.palette').scrollIntoView({ block: 'nearest' })
       return
     }
     switch (cmd) {
+      case 'rename':
+        return rename()
       case 'exit':
         return leave()
       case 'close':
         return close()
+      case 'turns':
+      case 'hands':
+      case 'announcement':
+        return open({ type: cmd })
+      case 'callOn':
+        cfg.announcement = {
+          label: 'Une carte !',
+          count: 1,
+          audience: 'opponents',
+          seconds: 0,
+          penalty: 2,
+          falsePenalty: 0,
+        }
+        return render('[name="announcement.label"]')
+      case 'callOff': {
+        const old = cfg.announcement
+        delete cfg.announcement
+        notice = [
+          'Annonce désactivée',
+          () => {
+            cfg.announcement = old
+            render()
+          },
+        ]
+        return render('[data-cmd=callOn]')
+      }
       case 'table':
         tab = 'rules'
         return open({ type: 'table' })
@@ -766,10 +1116,9 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
       case 'import':
         return host.importGame(pause())
       case 'model': {
-        const before = { ...cfg },
-          points = [...prices]
+        const before = { ...cfg }
         replace({ ...complete(model), title: cfg.title })
-        return toast('Règles du modèle rétablies.', () => replace(before, points))
+        return toast('Règles du modèle rétablies.', () => replace(before))
       }
       case 'forget': {
         const restored = (old) => {
@@ -782,50 +1131,12 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
         host.remember(pause())
         return render('[data-cmd=menu]')
       }
-      case 'symbol':
-        draft.icon = arg
-        modal
-          .querySelectorAll('.symbols button')
-          .forEach((b) => b.setAttribute('aria-pressed', String(b === el)))
-        $('.sample-wrap').innerHTML = actionSample()
-        return
-      case 'resetPalette':
-        cfg.palette = [...palette]
-        break
-      case 'make': {
-        if (!draft.name.trim()) return toast('Donne un nom à cette action.')
-        const id =
-          'a-' + Array.from(crypto.getRandomValues(new Uint32Array(3)), (x) => x.toString(16)).join('-')
-        cfg.actionCards.push(newCard(id))
-        cfg.rules.push(actionRule(id))
-        const issue = problem()
-        if (issue) {
-          cfg.rules.pop()
-          cfg.actionCards.pop()
-          return toast(issue)
-        }
-        draft.name = ''
-        draft.face = ''
-        tab = 'rules'
-        return open({ type: 'rule', i: cfg.rules.length - 1 })
-      }
-      case 'price': {
-        const k = ['*', ...Object.keys(priceOptions())].find((v) => !prices.some((p) => p.key === v))
-        if (!k) return toast('Toutes les cartes ont un barème.')
-        prices.push({ key: k, points: 1, role: '' })
-        updatePrices()
-        break
-      }
-      case 'erase':
-        prices.splice(+arg, 1)
-        updatePrices()
-        break
       case 'tab':
         flow.cancel()
         tab = arg
         sel = null
         render()
-        if ($('.workspace')) $('.workspace').scrollTop = 0
+        $('.map').scrollTop = 0
         return
       case 'delete':
         removed(cfg.rules, sel.i, 'Règle supprimée.')
@@ -837,6 +1148,10 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
           name: r.name.slice(0, 48) + ' (copie)',
         })
         return open({ type: 'rule', i: sel.i + 1 })
+      case 'power':
+        r.off = !r.off
+        delete r.detached
+        break
       case 'not':
         r.when[+arg].not = !r.when[+arg].not
         break
@@ -844,28 +1159,30 @@ export function studio(modal, initial, { id, base, prices: typed, model, ...host
       case 'down': {
         const slots = cfg.rules.map((r, i) => (universal(r) ? -1 : i)).filter((i) => i >= 0)
         sel.i = moveRule(cfg.rules, sel.i, slots[slots.indexOf(sel.i) + (cmd === 'up' ? -1 : 1)])
-        break
+        return render([`[data-cmd=${cmd}]`, '[data-cmd=up]', '[data-cmd=down]'])
       }
       case 'remove':
-        if (arg === 'actionCards') removed(cfg.actionCards, +index2, 'Carte action supprimée.')
-        else (cfg[arg] || r[arg]).splice(+index2, 1)
+        r[arg].splice(+index2, 1)
         break
       case 'more': {
         const entries = {
           when: { test: testAllowed(r?.on, 'count') ? 'count' : 'left', value: 1 },
           then: blankAction(),
-          extras: { symbol: '✧', ranks: 'J', type: 'wild', copies: 1 },
-          auction: { name: 'Contrat', factor: 1, stock: 'take' },
         }
-        const list = cfg[arg] || r[arg]
+        const list = r[arg]
         if (list.length >= 8) return toast('Maximum huit éléments.')
         list.push(entries[arg])
+        if (arg === 'then') {
+          setOpen(entries.then, 'effect', true)
+          const target = `[name="rules.${sel.i}.then.${list.length - 1}.op"]`
+          render(target)
+          $(target).scrollIntoView({ block: 'center' })
+          return
+        }
         break
       }
     }
     render()
-    if (cmd === 'price')
-      [...modal.querySelectorAll('.price')].at(-1)?.scrollIntoView({ block: 'nearest' })
   }
   render()
   if (!modal.open) modal.showModal()

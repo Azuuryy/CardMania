@@ -4,7 +4,7 @@ Prototype multijoueur de jeux de cartes dans le navigateur. Un salon contient un
 
 ## Lancer le jeu
 
-Avec Node.js 22 ou plus récent, depuis la racine du dépôt, exécuter les commandes suivantes.
+Avec [Node.js 22.13 ou plus récent](https://nodejs.org/download/release/v24.13.1/docs/api/sqlite.html), depuis la racine du dépôt, exécuter les commandes suivantes.
 
 ```sh
 npm ci
@@ -15,7 +15,7 @@ Ouvrir [CardMania en local](http://127.0.0.1:3000). Cliquer sur **Créer un salo
 
 ## Choisir une table
 
-**Club** est le style initial. Depuis l’accueil, le salon ou la partie, ouvre **Paramètres → Style de table**, choisis un aperçu et clique sur **Appliquer**. Les autres joueurs gardent leur style. La préférence est enregistrée dans le navigateur. Les cartes sélectionnées et la partie restent en place.
+**Club** est le style initial. Depuis l’accueil, le salon ou la partie, ouvre **Paramètres → Style de table**, choisis un aperçu et clique sur **Appliquer**. Les autres joueurs gardent leur style. Le style est enregistré avec tes préférences personnelles. Les cartes sélectionnées et la partie restent en place.
 
 **Essayer une table** lance une démo à quatre avec trois robots. **Réinitialiser** rétablit la donne de départ. La table occupe toute la fenêtre. Le bouton de discussion ouvre l’activité et les messages, avec une pastille pour les non lus. Les flèches tournent dans le sens du jeu et l’avatar éclairé indique qui joue. Chaque éventail adverse affiche jusqu’à neuf dos. Le compteur donne toujours le nombre réel de cartes. La pioche est cliquable.
 
@@ -39,11 +39,24 @@ Glisser une carte dans la main pour la déplacer, y compris pendant le tour des 
 
 Les formats font partie des règles. Dans **Règles → Autour de la table**, cocher ceux que le jeu autorise. Dans le salon, l’hôte choisit l’un d’eux sous le nom du jeu. Chaque place doit être occupée avant le lancement. Cliquer sur une place libre permet de s’y asseoir ou d’y ajouter un robot. L’hôte peut aussi cliquer sur un joueur pour le déplacer, l’échanger ou le retirer, ou mélanger les groupes. Les places restent fixes jusqu’au retour au salon.
 
-**Voir les cartes de ses coéquipiers**, au même endroit, affiche leurs mains en lecture seule sous la tienne. Cette règle est désactivée par défaut. Les paquets à l’aveugle restent cachés. Une victoire directe ou la première place donne la victoire à l’équipe du gagnant. Le décompte des points additionne les scores des membres. Les mises et les jetons restent individuels.
+Dans **Règles → Règles de table → Mains des coéquipiers**, **Voir les cartes de ses coéquipiers** affiche leurs mains en lecture seule sous la tienne. Cette règle est désactivée par défaut. Les paquets à l’aveugle restent cachés. Une victoire directe ou la première place donne la victoire à l’équipe du gagnant. Le décompte des points additionne les scores des membres. Les mises et les jetons restent individuels.
 
-Pour créer une carte, ouvrir **Créer un jeu → Tilt ! → Cartes → Carte action**. Donner un nom comme « Feu », sélectionner **Faire piocher au suivant**, indiquer 3 et choisir une icône. **Ajouter au jeu** crée la règle modifiable. L’action possède son propre identifiant et peut être renommée sans casser la règle. Elle se décline par couleur ou se joue en joker. Dans un jeu classique, elle peut aussi être liée à une carte existante, comme le huit du 8 américain. **Cartes → Palette** permet de personnaliser les teintes et leurs noms. Enregistrer pour retrouver la variante dans **Mes jeux** sur ce navigateur. Les pictogrammes proviennent de [Lucide](https://lucide.dev/) et sont servis localement avec leur [licence](/icons-license).
+Pour créer une carte, ouvrir **Créer un jeu → Tilt ! → Cartes → Carte action**. La carte et sa règle sont ajoutées tout de suite. Donner un nom comme « Feu », choisir **Faire piocher au suivant**, indiquer 3 et choisir un pictogramme. L’action possède son propre identifiant et peut être renommée sans casser la règle. Elle se décline par couleur ou se joue en joker. Dans un jeu classique, elle peut aussi être liée à une carte existante, comme le huit du 8 américain. Cliquer sur une couleur permet de changer son nom et sa teinte. Enregistrer pour retrouver la variante dans **Mes jeux** sur ce navigateur. Les pictogrammes proviennent de [Lucide](https://lucide.dev/) et sont servis localement avec leur [licence](/icons-license).
 
 L’atelier montre les règles comme une carte : ce qui permet de poser, ce qui se passe à chaque moment, puis la fin et les points. Les jeux à phases montrent leurs coups et les liens entre les phases. Cliquer sur un élément l’ouvre dans le panneau de droite. **Jouer avec** envoie le jeu au salon sans l’enregistrer.
+
+### Essayer la pioche et les réactions
+
+Ouvrir `/?exemple=reactions` dans un nouvel onglet pour modifier **Tilt ! · Réactions** ou `/?exemple=reactions&jouer` pour jouer avec les robots. **Jouer avec** permet de choisir cette variante en salon. Les 16 modèles gardent leurs propres règles.
+
+- **Partie → Pioche** permet de limiter la pioche aux effets, de piocher librement ou seulement sans pose légale. Choisir ensuite la fin du tour, la dernière carte reçue, toute pose légale ou la pioche jusqu’à une pose possible. « Terminer mon tour » évite de se coucher.
+- **Règles → Quand je pose** → carte action → **Faire piocher au suivant**. Cocher **Cumulable** pour ouvrir **Réponses autorisées**. Activer le cumul sur les cartes de réponse, puis les cocher sur la carte qui accepte ces réponses. Le choix est indépendant dans chaque sens. Dans l’exemple, Pioche double accepte une autre Pioche double ou Onde (+4). Seule Onde répond à Onde. La suite +2, +2, +4 impose donc huit cartes si personne ne répond. Décocher la réponse facultative oblige à répondre quand c’est possible.
+- **Contestable** est indépendant de **Cumulable**. Ajouter des conditions avec **+ Condition** puis choisir **Toutes les conditions** ou **Au moins une condition**. La main est vérifiée avant la pose. La carte posée compte dans la taille de la main mais ne sert jamais de preuve pour la couleur, la valeur ou le type de carte. Pour chaque verdict, **+ Sous-action** ajoute un effet immédiat du catalogue. Les effets se jouent dans l’ordre avant le règlement de la pioche et du tour. Lui seul peut contester, avant d’accepter ou de répondre. Le serveur conserve le verdict en privé jusqu’à la contestation.
+- **Voir la main d’un joueur** montre les cartes en éventail sur la table pendant la durée choisie. En règle ordinaire, choisir le voisin suivant ou précédent dans le sens du jeu. En contestation, choisir qui regarde la main de l’autre. Les autres sièges ne reçoivent que le nombre de cartes pour cette animation. La main est figée au moment de l’effet. Cliquer sur le décompte pour la ranger plus tôt sur son écran.
+- Dans l’exemple, le joueur qui conteste voit la main de l’auteur pendant cinq secondes. Si l’auteur d’Onde avait la couleur, il pioche quatre cartes. Sinon, le joueur qui conteste pioche le cumul et deux cartes de plus, puis perd son tour. Seul le dernier ajout est contesté. Les pioches précédentes restent dues et la couleur choisie reste active. Essayer `/?exemple=reactions&contestation=justifiee` ou `/?exemple=reactions&contestation=refusee` pour commencer directement à ce moment.
+- **Règles → Règles de table → Annonce obligatoire** permet de définir l’annonce, son seuil, son délai, les joueurs autorisés à signaler et les pénalités. Dans l’exemple, clique sur « Une carte ! » avant la pose, même avant de sélectionner la carte. Seule une pose qui te laisse une carte publie l’annonce. Piocher ou passer annule la préparation. Après la pose, il est trop tard. Le bouton « Contester » reste visible et s’active en cas d’oubli jusqu’au prochain coup. Les deux cartes de pénalité ne changent ni le tour ni le cumul en cours.
+
+Ces options avancées concernent le tour par tour sans phases. Le cumul et la contestation demandent au moins deux joueurs et une défausse remplacée. Chaque réponse porte sur une seule carte action. Les réactions en cours restent en mémoire, les choix de règles suivent le fichier de variante.
 
 ### Garder et partager un jeu
 
@@ -86,11 +99,22 @@ L’atelier montre les règles comme une carte : ce qui permet de poser, ce qui 
 
 Ce sont des variantes de démonstration. Le tarot s’appuie sur le [règlement de la Fédération française de tarot](https://www.fftarot.fr/assets/documents/ReglementFFT_DonnesLibres.pdf) pour les valeurs et les obligations de jeu. Le résultat indique le contrat et son écart. La répartition entre partenaires, les arrondis officiels, les primes, les cas particuliers de chelem, la restriction d’entame après appel et les donnes à annuler ne sont pas automatisés. Les robots utilisent des choix simples. Les jetons sont fictifs.
 
+## Tours, coupes et passes
+
+Dans **Règles → Règles de table → Tours, passes et coupes** ou **Partie → Passer son tour**, les jeux au tour par tour avec au moins deux joueurs, sans phases, qui remplacent la pile à chaque pose proposent les options suivantes.
+
+- **Coupe hors tour** est désactivée par défaut. Choisir la reprise après la personne qui coupe ou après la première pose de la série. Si A joue, C coupe et D coupe à son tour, la reprise se fait après D ou après A, dans le sens courant.
+- **Carte identique** demande aussi la même famille ou couleur. Prévoir plusieurs exemplaires de la carte. **Même valeur ou même action** autorise une autre famille si les conditions de pose le permettent. Sélectionner une carte puis **Couper**, ou la déposer directement. La coupe porte sur une carte seule et reste possible jusqu’à la réponse du joueur suivant. Le serveur accepte le premier coup valide reçu pour la révision en cours.
+- **Passer un tour** autorise un retour dans le même pli. **Passer jusqu’à la relance** écarte le joueur du pli en cours. **Se coucher** retire le joueur jusqu’à la prochaine distribution. **Forfait** termine la manche en faveur des adversaires. Ces deux derniers choix demandent confirmation et laissent les joueurs dans le salon.
+- Dans les jeux à phases, modifier le coup concerné. Au poker, le retrait de la manche exclut le joueur des mises suivantes, des échanges et du partage du pot. La parole avance uniquement la file des joueurs.
+
+Le modèle **Président** autorise des groupes de même taille et de valeur égale ou supérieure. Deux poses consécutives de même valeur déclenchent la règle **Même valeur ou tour sauté**. Après deux 9, le suivant doit fournir un 9. S’il ne le peut pas, lui seul saute son tour et reste dans le pli. La contrainte disparaît et le joueur suivant peut monter ou fermer avec un 2. Une paire posée en une fois compte pour une pose. Le 2 vide la pile et son auteur relance, ou le prochain joueur encore en lice si l’auteur vient de finir. Ces effets sont modifiables dans **Quand je pose**.
+
 ## Construire une règle
 
-1. Dans **Créer un jeu**, choisir un modèle ou **Nouveau jeu** pour partir sans règle.
-2. Dans **Cartes**, définir les valeurs par ordre de force, les familles et les copies. Ajouter éventuellement une famille spéciale (atout, excuse ou joker).
-3. Dans **Partie**, régler les mains, les réserves, les jetons et la gestion du tour. **Contrats** associe des points et des rôles aux cartes.
+1. Dans **Créer un jeu**, choisir un modèle ou **Nouveau jeu** pour partir sans règle. Cliquer sur le titre pour renommer le jeu. Entrée ou un clic ailleurs valide le nom dans le brouillon. Échap annule la saisie.
+2. Dans **Cartes**, chaque valeur est une case. Taper une valeur puis Entrée l’ajoute, un collage de plusieurs valeurs crée plusieurs cases, la croix la retire. Glisser une case ou utiliser les flèches du clavier change sa force. Ajouter au besoin une couleur, une famille spéciale (atout, excuse ou joker) ou des exemplaires. Les quantités sont des entiers positifs. Le compteur du paquet inclut les cartes action, multipliées par le nombre de familles sauf pour les jokers. Pour un grand paquet, choisis une taille de main dans **Partie** afin de conserver le reste dans la pioche.
+3. **Partie** montre la table au début de la manche : cliquer sur la main, la pioche, la défausse, la réserve ou les jetons pour les régler. **Contrats** associe des points et des rôles aux cartes et règle les enchères.
 4. Dans **Règles**, cliquer sur **+** dans la zone voulue, ou sur **Autre moment**. Combiner les conditions avec **Toutes** ou **Au moins une**. Cliquer sur **Si** pour inverser une condition.
 5. Sélectionner **Tester**, puis **Atelier** pour retrouver le brouillon. **Enregistrer** l’ajoute à **Mes jeux** dans le navigateur. Les règles peuvent aussi être modifiées dans le salon avant la distribution.
 
@@ -98,15 +122,23 @@ Dans Tilt !, choisir la carte action « Pioche double » et modifier son effet. 
 
 Toutes les règles de **Je peux poser si** doivent être satisfaites. Les règles **universelles** évaluent leurs conditions sur le même état avant les effets ordonnés. L’éditeur et le serveur bloquent les conflits détectés, par exemple passer et rejouer sur le même événement. Le contrôle est prudent et peut refuser des conditions complexes qu’il ne sait pas distinguer.
 
-Les numéros donnent l’ordre des règles. **Avancer** et **Reculer** le changent. **Plus d’options** permet de nommer une règle, de la désactiver ou de choisir son ordre d’exécution. Une règle **ordonnée** laisse continuer les suivantes, qui voient ses effets. Une règle **prioritaire** interrompt la suite si elle se déclenche. Quand une valeur, une couleur ou une carte action disparaît, ses règles sont désactivées. Rétablir la valeur ou choisir une autre cible les réactive, sauf si elles étaient déjà désactivées manuellement.
+Les numéros donnent l’ordre des règles. Sous le titre du panneau, les flèches le changent, l’interrupteur désactive la règle et les pictogrammes la dupliquent ou la suppriment. **Et après cette règle** choisit son ordre d’exécution. Une règle **ordonnée** laisse continuer les suivantes, qui voient ses effets. Une règle **prioritaire** interrompt la suite si elle se déclenche. Quand une valeur, une couleur ou une carte action disparaît, ses règles sont désactivées. Rétablir la valeur ou choisir une autre cible les réactive, sauf si elles étaient déjà désactivées manuellement.
 
 Une victoire ou un décompte final arrête la résolution. Un effet de pioche automatique ne redéclenche pas la règle de pioche. Les consignes libres sont informatives.
 
 Le moteur contrôle la structure et les limites de chaque configuration. Des règles contradictoires peuvent tout de même bloquer une partie. Les robots ne cherchent pas toutes les combinaisons possibles. Ils sont proposés pour les jeux au tour par tour sans collecte manuelle.
 
+## Préférences et SQLite
+
+Au premier démarrage, le serveur crée `data/cardmania.sqlite`. Pour changer de chemin, définir `CARDMANIA_DB` avant de lancer Node. Les tests navigateur utilisent `:memory:`.
+
+Le profil (pseudo et avatar), le style de table, le son, les animations, le choix de masquer le conseil d’animation et le tri automatique sont associés à un cookie anonyme de ce navigateur. Au chargement, CardMania reprend les anciennes préférences présentes sur la même origine et garde une copie locale en cas de coupure. Les changements en attente sont renvoyés au prochain chargement. Sans le cookie, les anciennes données du serveur ne sont plus accessibles. Il n’y a pas de synchronisation entre appareils.
+
+Les variantes de **Mes jeux** restent dans le navigateur. Les salons, les discussions et les parties restent en mémoire.
+
 ## Image Docker
 
-Depuis le dépôt, lancer `docker compose up --build -d` pour essayer l’image en local sur [le port 3202](http://127.0.0.1:3202). Le fichier Compose laisse ce port accessible uniquement depuis le PC. L’image seule écoute sur `0.0.0.0:3000`. Lancer une instance unique, les salons vivent en mémoire.
+Depuis le dépôt, lancer `docker compose up --build -d` pour essayer l’image en local sur [le port 3202](http://127.0.0.1:3202). Le fichier Compose laisse ce port accessible uniquement depuis le PC et monte le volume nommé `cardmania-data` dans `/app/data` pour conserver SQLite. L’image seule écoute sur `0.0.0.0:3000`. Lancer une instance unique, les salons vivent en mémoire.
 
 ## Déploiement continu
 
@@ -120,7 +152,8 @@ Depuis le dépôt, lancer `docker compose up --build -d` pour essayer l’image 
 1. Si le [package](https://github.com/users/Azuuryy/packages/container/package/cardmania) est privé, [connecter le serveur au registre](https://coolify.io/docs/applications/builds/docker-registries) `ghcr.io` avec un compte qui peut lire le package et un [jeton GitHub classique](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) limité à `read:packages`.
 2. Créer une application [Docker Image](https://coolify.io/docs/applications/deployments/docker-image) sur le serveur cible. Choisir `ghcr.io/azuuryy/cardmania`, tag `main`, port interne `3000`, une instance et aucun port publié sur l’hôte. L’image définit déjà `HOST`, `PORT` et le contrôle de santé `/healthz`.
 3. Définir le domaine HTTPS de l’application. Si la route wildcard du tunnel pointe déjà vers le proxy Coolify en HTTP, désactiver la redirection HTTP vers HTTPS de la ressource pour éviter une boucle. Consulter le [guide du tunnel avec proxy](https://coolify.io/docs/integrations/networking/cloudflare/tunnels/all-resource) pour les autres configurations.
-4. Cliquer sur **Deploy**. Vérifier `/healthz` et ouvrir une invitation dans une deuxième fenêtre. Les connexions WebSocket utilisent `/ws` sur ce même domaine.
+4. Avant de déployer, ajouter un [volume persistant](https://coolify.io/docs/core/persistent-storage/storage-mounts/overview) nommé `cardmania-data` avec `/app/data` comme destination. Le répertoire entier doit être accessible en écriture à l’utilisateur `node` du conteneur. Conserver ce volume lors des redéploiements.
+5. Cliquer sur **Deploy**. Vérifier `/healthz` et ouvrir une invitation dans une deuxième fenêtre. Les connexions WebSocket utilisent `/ws` sur ce même domaine.
 
 ### Activer le déploiement après publication
 
@@ -151,7 +184,7 @@ npm run test:e2e
 
 Le second test démarre un serveur temporaire et utilise Chrome installé localement via Playwright. La variable `BROWSER_CHANNEL` permet de choisir un autre canal installé. Les captures restent dans `.test-output/`.
 
-Le serveur et les essais locaux partagent `public/engine.js` et `public/rules.js`. Les modèles dans `public/games.js` sont des configurations sérialisables. Le serveur valide les paramètres dans `game.js` et transmet les états privés dans `server.js`. L’atelier est dans `public/studio.js` (panneau et onglets), `public/workshop.js` (phases et coups), `public/mapview.js` (carte) et `public/rulemap.js` (lecture des règles en phrases). Le fichier d’échange est décrit dans `public/gamefile.js`, la partie locale et le texte des règles dans `public/table.js` et les parcours dans `public/app.js`.
+Le serveur et les essais locaux partagent `public/engine.js` et `public/rules.js`. Les modèles dans `public/games.js` sont des configurations sérialisables. Le serveur valide les paramètres dans `game.js` et transmet les états privés dans `server.js`. L’atelier est dans `public/studio.js` (panneau et onglets), `public/workshop.js` (phases et coups), `public/mapview.js` (carte), `public/packview.js` (pages Cartes, Partie et Contrats), `public/tokens.js` (cases), `public/pack.js` (changements du paquet et du barème) et `public/rulemap.js` (lecture des règles en phrases). Le fichier d’échange est décrit dans `public/gamefile.js`, la partie locale et le texte des règles dans `public/table.js` et les parcours dans `public/app.js`.
 
 La table est dans `public/scene/` : `layout.js` calcule les positions, `motion.js` anime les cartes, `faces.js` les dessine, `center.js` traduit l’état du jeu en affichage, `input.js` gère la souris, le doigt et le clavier, `lobby.js` place les joueurs du salon autour de la même table, `scene.js` relie le tout. Une carte garde le même élément pendant toute la manche. Tout nouveau fichier de `public/` doit aussi être déclaré dans `server.js`.
 

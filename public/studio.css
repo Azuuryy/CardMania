@@ -64,41 +64,8 @@ dialog.studio {
   grid-template-rows: auto minmax(0, 1fr);
   gap: 0;
 }
-.demo-cards {
-  display: flex;
-  justify-content: center;
-  transform: translateY(7px);
-}
-.demo-cards .card-face {
-  width: 82px;
-  margin: 0 -14px;
-  filter: drop-shadow(0 5px 0 #100a2540);
-}
-.demo-cards .card-face:first-child {
-  transform: rotate(-17deg) translate(-3px, 5px);
-}
-.demo-cards .card-face:nth-child(2) {
-  z-index: 1;
-  transform: translateY(-12px);
-}
-.demo-cards .card-face:last-child {
-  transform: rotate(17deg) translate(3px, 5px);
-}
-.workspace {
-  padding: 0 27px 28px;
-  overflow: auto;
-  scrollbar-color: #454553 transparent;
-  scroll-padding-top: 80px;
-  min-width: 0;
-}
 .studio .row {
   margin-bottom: 0;
-}
-.sheet,
-.box {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
 }
 .studio label {
   font-size: 14px;
@@ -119,33 +86,8 @@ dialog.studio {
   grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   gap: 13px;
 }
-.sheet {
-  gap: 20px;
-}
-.sheet h3 {
-  margin-top: 5px;
-}
-.sheet .row > label {
-  flex: 1;
-}
-.sheet small {
-  font-size: 14px;
-}
-.box {
-  padding: 16px;
-  background: #24242e;
-  border-radius: 14px;
-}
 .then strong {
   color: #ffda50;
-}
-@media (max-width: 930px) {
-  .workspace {
-    padding-inline: 16px;
-  }
-  .demo-cards {
-    scale: 0.82;
-  }
 }
 @media (max-width: 740px) {
   dialog.studio {
@@ -156,37 +98,9 @@ dialog.studio {
     border-radius: 0;
     border: 0;
   }
-  .workspace {
-    padding-inline: 12px;
-    scroll-padding-top: 53px;
-    flex: 1;
-  }
 }
 .studio label:has(> input[type='checkbox']) {
   min-width: 0;
-}
-.price {
-  display: grid;
-  grid-template-columns: 1.6fr 0.7fr 1.3fr auto;
-  gap: 12px;
-  align-items: end;
-}
-.sheet .box > .row:first-child,
-.studio .sheet > .row:first-child {
-  margin: 0;
-}
-@media (max-width: 620px) {
-  .price {
-    grid-template-columns: minmax(0, 1fr) 62px minmax(0, 1fr) 26px;
-    gap: 6px;
-  }
-  .price .tool {
-    width: 26px;
-  }
-  .studio .price :is(input[type='number'], select):not([name='title']) {
-    padding-inline: 5px;
-    font-size: 13px;
-  }
 }
 .north {
   flex-direction: column;
@@ -335,17 +249,48 @@ dialog.studio {
   visibility: visible;
 }
 .audio-pref {
-  padding-block: 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+.audio-pref label,
+.audio-pref > div {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
+}
+.audio-pref label {
+  flex: 1 0 170px;
+  cursor: pointer;
+}
+.audio-pref > div {
+  flex: 1 1 160px;
+  font-variant-numeric: tabular-nums;
+}
+.audio-pref output {
+  min-width: 5ch;
+  text-align: right;
+  font-size: 14px;
 }
 .audio-pref input {
-  width: 20px;
-  height: 20px;
   accent-color: var(--yellow);
-  margin: 0 0 0 auto;
+  padding: 0;
+  margin: 0;
   cursor: pointer;
+}
+.audio-pref input[type='checkbox'] {
+  width: 21px;
+  height: 21px;
+}
+.audio-pref input[type='range'] {
+  height: 44px;
+  border: none;
+  background: none;
+}
+.audio-pref:has(input:not(:checked)[type='checkbox']) > div {
+  opacity: 0.65;
 }
 @media (max-width: 1050px) {
   .preferences-button {

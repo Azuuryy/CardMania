@@ -35,32 +35,64 @@ dialog.studio {
   padding: 7px 16px 9px;
   background: var(--ink);
 }
-.game-name {
+.studio-bar .game-name {
+  flex: 1;
   min-width: 0;
-  margin-right: auto;
-}
-.game-name h2,
-.game-name button {
-  max-width: 100%;
   font-size: 20px;
   font-weight: 850;
   line-height: 1.25;
   letter-spacing: -0.03em;
 }
-.game-name button,
+.game-name button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  text-align: left;
+  font: inherit;
+  border-radius: 6px;
+}
+.game-name button > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.game-name svg {
+  flex: none;
+  width: 16px;
+  color: #bab7c6;
+}
+.game-name button:is(:hover, :focus-visible) svg {
+  color: var(--sun);
+}
+.game-name #modal-title,
 .game-name small {
-  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: left;
-}
-.game-name button:hover {
-  text-decoration: underline;
 }
 .game-name small {
+  display: block;
   font-size: 13px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
   color: #bab7c6;
+}
+.game-name input {
+  display: block;
+  max-width: 42ch;
+  min-height: 44px;
+  padding: 5px 8px;
+  border: 2px solid var(--sun);
+  border-radius: 8px;
+  background: #ffffff0f;
+  font: inherit;
+  outline: none;
+}
+.game-name input:focus-visible {
+  outline: none;
 }
 .studio .keys {
   display: flex;
@@ -128,26 +160,329 @@ dialog.studio {
   min-height: 0;
   display: flex;
 }
-.studio .workspace {
-  flex: 1;
-  padding: 24px 22px 96px;
-  background: #17171e;
-}
-.studio .workspace > .sheet {
-  max-width: 820px;
-  margin: 0 auto;
-}
-.deck-sample {
+
+/* Reaction choices stay next to the effect, in both the card and the rule drawer. */
+.studio .table-options {
   display: grid;
-  justify-items: center;
-  gap: 26px;
-  padding: 34px 16px 16px;
-  border: 4px solid var(--ink);
-  border-radius: 20px;
-  background: var(--cloth);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr));
+  gap: 12px;
+}
+.studio .table-options .rule {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.studio .table-options span {
+  font-size: 14px;
+}
+.studio .effect-row,
+.studio .effect-option {
+  min-width: 0;
+  border: 2px solid var(--ink);
+  border-radius: 13px;
+  background: #fffdf6;
+}
+.studio .effect-option {
+  background: #f3ecd4;
+  border: 1px solid #d5ccb2;
+  border-radius: 10px;
+}
+.studio .fold-control {
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  text-align: left;
+  scroll-margin-top: 72px;
+}
+.studio .effect-row > .fold-control[aria-expanded='true'] {
+  background: #ffe992;
+}
+.studio .effect-row .fold-control:hover {
+  background: #ffdf62;
+}
+.studio .effect-index {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--card);
+  font-size: 13px;
+}
+.studio .fold-text {
+  min-width: 0;
+  flex: 1;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.studio .fold-text strong {
+  color: var(--ink);
+  font-weight: 800;
+}
+.studio .drawer .fold-text small {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.studio .fold-control[aria-expanded='true'] small {
+  display: none;
+}
+.studio .fold-control[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.studio .fold-content:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
+}
+.studio .effect-option > .fold-content:not([hidden]) {
+  padding-top: 0;
+}
+.studio .reaction-switches {
+  display: flex;
+  gap: 5px 15px;
+  flex-wrap: wrap;
+}
+.studio .drawer .reaction-switches label {
+  gap: 7px;
+  cursor: pointer;
+}
+.studio .dispute > strong {
   color: var(--ink);
 }
-
+.studio .criterion {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.studio .criterion select {
+  min-width: 0;
+  flex: 1;
+}
+.studio .criterion .tool {
+  min-width: 44px;
+  min-height: 44px;
+}
+.studio .consequence .remove-sub {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  background: none;
+  color: #96303a;
+  font-weight: 750;
+}
+.studio .consequence .remove-sub svg {
+  width: 18px;
+}
+.studio .drawer .consequence .effect-row {
+  background: #fffdf6;
+}
+.studio .consequence.success legend {
+  color: #075740;
+}
+.studio .consequence.failure legend {
+  color: #99362c;
+}
+.studio .drawer .consequence {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid #c0b79b;
+  padding-top: 8px;
+  margin-top: 8px;
+}
+.studio .consequence legend {
+  padding-right: 8px;
+}
+.studio .consequence label:has(input[type='number']) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.studio .consequence input[type='number'] {
+  width: 80px;
+}
+.studio .effect-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 3px;
+  max-width: 100%;
+}
+.studio .effect-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 4px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.15;
+  background: #1614220e;
+}
+.studio .effect-badge .glyph {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.studio .effect-badge.draw {
+  background: var(--ink);
+  color: var(--card);
+}
+.studio .effect-badge.stack {
+  background: #075740;
+  color: #fff;
+}
+.studio .effect-badges:has(> :nth-child(4)) {
+  gap: 3px;
+}
+.studio .effect-badges:has(> :nth-child(4)) .effect-badge {
+  padding-inline: 2px;
+  gap: 2px;
+}
+.studio .effect-badge.challenge {
+  background: #c9b8ff;
+}
+/* Customizable native selects keep keyboard navigation, focus and form values. */
+@supports (appearance: base-select) {
+  .studio .action-choice,
+  .studio .action-choice::picker(select) {
+    appearance: base-select;
+  }
+  .studio .drawer select.action-choice {
+    gap: 7px;
+    min-width: 0;
+    max-width: 100%;
+    align-items: center;
+    padding: 0 9px;
+    white-space: normal;
+  }
+  .studio .action-choice > button {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    min-width: 44px;
+    flex: 1;
+    padding-block: 4px;
+  }
+  .studio .action-choice::picker(select) {
+    min-width: min(310px, calc(100vw - 20px));
+    max-width: calc(100vw - 20px);
+    max-height: min(420px, 65dvh);
+    padding: 5px;
+    background: var(--card);
+    color: var(--ink);
+    border: 2px solid var(--ink);
+    border-radius: 14px;
+    box-shadow:
+      0 4px 0 var(--ink),
+      0 12px 25px #0003;
+    overscroll-behavior: contain;
+  }
+  .studio .action-choice selectedcontent,
+  .studio .action-choice option {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    text-align: left;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .studio .action-choice option {
+    min-height: 46px;
+    border-radius: 8px;
+    padding: 6px 8px;
+    white-space: normal;
+    cursor: pointer;
+  }
+  .studio .action-choice option::checkmark {
+    order: 2;
+    margin-left: auto;
+  }
+  .studio .action-choice option:checked {
+    background: var(--sun);
+  }
+  .studio .action-choice option:is(:hover, :focus-visible) {
+    background: #a7f0d7;
+    color: var(--ink);
+    outline: 0;
+  }
+  .studio .action-choice .action-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .studio .action-choice .effect-badge {
+    justify-content: center;
+    min-width: 27px;
+    min-height: 27px;
+    flex: none;
+  }
+  .studio .action-choice .effect-badges {
+    margin: 0;
+    padding: 0;
+    max-width: 52%;
+  }
+  .studio .action-choice selectedcontent {
+    flex: 1;
+    width: 100%;
+  }
+}
+.studio .drawer .stack-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #d5ccb2;
+}
+.studio .stack-options label {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.studio .drawer .reply-card {
+  border-top: 1px solid #d5ccb2;
+  padding-block: 6px;
+}
+.studio .drawer .reply-card:has(:disabled) {
+  cursor: default;
+}
+.studio .reply-card small {
+  display: block;
+  font-size: 12px;
+}
+.studio .reply-preview {
+  width: 30px;
+  flex: none;
+  display: flex;
+}
+.studio .reply-preview svg {
+  width: 100%;
+  height: auto;
+}
+.studio .drawer .stack-options label:has(input:checked) {
+  color: #075740;
+}
+.studio .drawer .stack-options label:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
 /* The map */
 .studio .map {
   flex: 1;
@@ -618,28 +953,106 @@ dialog.studio {
 .studio .add svg {
   width: 18px;
 }
-.studio .drawer details {
+.studio .tools {
+  position: sticky;
+  top: -12px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 0 -16px;
+  padding: 8px 16px;
   border-block: 2px solid #d9d3bd;
+  background: var(--card);
 }
-.studio .drawer summary {
-  min-height: 46px;
+.studio .tools button {
+  min-height: 44px;
+  border: 2px solid var(--ink);
+  border-radius: 11px;
+  background: #fff;
+  color: var(--ink);
+}
+.studio .tools button:hover:enabled {
+  background: var(--sun);
+}
+.studio .tools button:disabled {
+  color: #6d6878;
+  background: #e4dfce;
+  border-color: #a59f90;
+}
+.studio .tool-key {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.tool-key svg {
+  width: 21px;
+  height: 21px;
+}
+.studio .tools .drop:hover {
+  background: #ffb3aa;
+}
+.tools .order {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 3px;
+  margin-right: auto;
+}
+.tools .across svg {
+  rotate: -90deg;
+}
+.tools .place {
+  min-width: 32px;
+  font-size: 14px;
   font-weight: 800;
-  cursor: pointer;
+  text-align: center;
 }
-.studio .drawer summary:after {
-  content: '+';
-  font-size: 22px;
+.studio .switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 800;
 }
-.studio .drawer [open] > summary:after {
-  content: '−';
+@media (max-width: 370px) {
+  .switch span {
+    display: none;
+  }
 }
-.studio .options {
+.switch i {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: #cfc9ba;
+}
+.switch i:after {
+  content: '';
+  position: absolute;
+  inset: 2px auto 2px 2px;
+  width: 12px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.switch[aria-checked='true'] i {
+  background: #54d9a8;
+}
+.switch[aria-checked='true'] i:after {
+  translate: 14px;
+}
+.studio .drawer :is(.moment, .block) {
   display: grid;
-  gap: 13px;
-  padding-bottom: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 11px;
+}
+.studio .drawer .block {
+  padding-top: 15px;
+  border-top: 2px solid #d9d3bd;
 }
 .studio .drawer :is(.op-row, .palette) {
   border: 2px solid var(--ink);
@@ -738,7 +1151,7 @@ dialog.studio {
   .studio-bar .trial {
     display: none;
   }
-  .game-name :is(h2, button) {
+  .studio-bar .game-name {
     font-size: 17px;
   }
   .studio .map {
@@ -778,6 +1191,12 @@ dialog.studio {
     border-top: 4px solid var(--ink);
     border-radius: 22px 22px 0 0;
   }
+  .studio .fold-content:not([hidden]) {
+    padding-inline: 7px;
+  }
+  .studio .drawer .effect-row select {
+    padding-inline: 6px;
+  }
   .studio .card-rules {
     grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
   }
@@ -789,7 +1208,4 @@ dialog.studio {
 .studio .tool {
   width: 44px;
   height: 44px;
-}
-.studio .workspace :is(input:not([type='checkbox']), select) {
-  min-height: 44px;
 }

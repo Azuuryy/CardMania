@@ -91,6 +91,7 @@ try {
   await two.locator('.entry', { hasText: 'Un' }).waitFor()
   await action(two, 'edit-0')
   await two.locator('[data-cmd="tab:setup"]').click()
+  await two.locator('[data-cmd="set:hand"]').click()
   await two.fill('[name=hand]', '6')
   await add(one, 'Deux')
   await action(one, 'delete-0')

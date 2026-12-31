@@ -4,4 +4,9 @@ services:
     build: .
     ports:
       - "127.0.0.1:3202:3000"
+    volumes:
+      - cardmania-data:/app/data
     restart: unless-stopped
+
+volumes:
+  cardmania-data:

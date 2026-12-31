@@ -37,6 +37,7 @@ async function crossing() {
   const a = await open('prisme')
   await action(a, 'rules')
   await a.locator('[data-cmd="tab:setup"]').click()
+  await a.locator('[data-cmd="set:hand"]').click()
   await a.fill('[name=hand]', '9')
   await a.evaluate(() => {
     const send = WebSocket.prototype.send
@@ -57,6 +58,7 @@ async function crossing() {
   await a.locator('.studio').waitFor({ state: 'hidden' })
   await action(a, 'rules')
   await a.locator('[data-cmd="tab:setup"]').click()
+  await a.locator('[data-cmd="set:hand"]').click()
   assert.equal(await a.inputValue('[name=hand]'), '9')
   await a.locator('[data-cmd=exit]').click()
 

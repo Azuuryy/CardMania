@@ -9,7 +9,7 @@ import { canBot } from '../public/rules.js'
 import { required } from '../public/teams.js'
 
 const server = spawn(process.execPath, ['server.js'], {
-  env: { ...process.env, PORT: '0', HOST: '127.0.0.1' },
+  env: { ...process.env, PORT: '0', HOST: '127.0.0.1', CARDMANIA_DB: ':memory:' },
 })
 const [output] = await once(server.stdout, 'data')
 const url = 'http://127.0.0.1:' + output.toString().trim().split(' ').at(-1)
@@ -64,6 +64,71 @@ async function room(key, sizes) {
   await press(users[0], 'start')
   for (const p of users) await still(p)
   return users
+}
+
+// Six copies of one card guarantee an identical cut, independent of the shuffle.
+async function interrupt() {
+  const people = []
+  for (const [w, h] of [
+    [1280, 860],
+    [1024, 760],
+    [390, 844],
+  ]) {
+    const p = await open(w, h, { reducedMotion: 'reduce' })
+    if (!people.length) await p.locator('.tile.president').click()
+    else await p.goto(people[0].url())
+    await p.fill('dialog input[name=name]', 'Joueur ' + people.length)
+    await submit(p)
+    await p.locator('header .code b').waitFor()
+    people.push(p)
+  }
+  const [a, b, c] = people
+  await a.locator('.seat strong').nth(2).waitFor()
+  await press(a, 'rules')
+  const cmd = (key) =>
+    a
+      .locator('[data-cmd="' + key + '"]')
+      .first()
+      .click()
+  await cmd('turns')
+  await a.selectOption('[name=interrupt]', 'origin')
+  await a.selectOption('[name=cutMatch]', 'face')
+  await cmd('tab:deck')
+  await a.fill('[name="add:ranks"]', 'X ')
+  while ((await a.locator('[data-list=ranks] .token').count()) > 1)
+    await a.locator('[data-list=ranks] .token').first().press('Delete')
+  await a.fill('[name="add:ranks"]', '9 ')
+  await a.locator('[data-value=X]').press('Delete')
+  while (await a.locator('[data-cmd="suit:1"]').count()) {
+    await cmd('suit:1')
+    await cmd('suit-drop')
+  }
+  await a.fill('[name=copies]', '6')
+  await cmd('play')
+  await press(a, 'start')
+  for (const p of people) await still(p)
+  assert.equal((await ids(a)).length, 2)
+  await a.locator('.hand-card').first().press('Enter')
+  await press(a, 'play')
+  await c.getByRole('button', { name: 'Couper', exact: true }).waitFor()
+  await still(c)
+  assert.ok(await c.locator('[data-action=pass]').isDisabled())
+  const at = await spot(c, 0)
+  await c.mouse.move(at.x, at.y)
+  await c.mouse.down()
+  await c.mouse.move(190, 310, { steps: 6 })
+  await c.mouse.up()
+  for (const p of people) {
+    await p.locator('.chair[data-seat="2"] .badge', { hasText: /^1$/ }).waitFor({ state: 'attached' })
+    await p.locator('.chair[data-seat="1"][aria-current=true]').waitFor({ state: 'attached' })
+  }
+  await b.getByText('9 obligatoire', { exact: true }).waitFor()
+  assert.ok(await b.locator('[data-action=pass]').isDisabled())
+  await b.reload()
+  await b.getByText('9 obligatoire', { exact: true }).waitFor()
+  await b.locator('.hand-card').first().press('Enter')
+  await press(b, 'play')
+  await c.locator('.chair.self[aria-current=true]').waitFor({ state: 'attached' })
 }
 
 async function resumeRing() {
@@ -149,6 +214,13 @@ async function persistence() {
     [1280, 800],
     [390, 844],
   ])
+  const checkTurn = async (active, waiting) => {
+    await active.locator('.scene.my-turn .self[aria-current="true"]').waitFor()
+    await waiting.locator('.scene:not(.my-turn) .chairs .chair[aria-current="true"] .portrait').waitFor()
+    for (const page of [active, waiting])
+      assert.equal(await page.locator('.chair[aria-current="true"]').count(), 1)
+  }
+  await checkTurn(a, b)
   // Everyone sits at the bottom of their own screen, with the other player opposite.
   assert.equal(await a.locator('.chair.self').getAttribute('data-seat'), '0')
   assert.equal(await b.locator('.chair.self').getAttribute('data-seat'), '1')
@@ -175,6 +247,7 @@ async function persistence() {
   await a.locator('header [data-action=panel]').click()
   await press(a, 'play')
   await b.locator('.on-table').first().waitFor()
+  await checkTurn(b, a)
   assert.equal(await b.locator('#msg').inputValue(), 'brouillon')
   assert.ok(await b.evaluate(() => document.activeElement.id === 'msg'))
 
@@ -195,6 +268,7 @@ async function persistence() {
   await press(b, 'pass')
   await a.locator('.chair.self.playing').waitFor()
   await a.waitForTimeout(250)
+  await checkTurn(a, b)
   const now = await a.locator(`.hand-card[data-piece="${held}"]`).boundingBox()
   assert.ok(Math.abs(now.x + now.width / 2 - 640) < 14 && Math.abs(now.y + now.height / 2 - 330) < 14)
   await a.keyboard.press('Escape')
@@ -373,11 +447,17 @@ async function settings() {
   const p = await open(1200, 800, { reducedMotion: 'reduce' }, '/?proto=club')
   await p.locator('.hand-card').nth(6).waitFor()
   assert.equal(await p.locator('html').getAttribute('data-motion'), 'reduced')
+  const cue = () =>
+    p.locator('.scene.my-turn').evaluate((node) => getComputedStyle(node, '::after').animationName)
+  assert.equal(await cue(), 'none')
   const place = () =>
     p.evaluate(async () => {
       const el = document.querySelector('.hand-card'),
         seen = new Set()
-      for (let i = 0; i < 10; i++) {
+      // The sway rounds to hundredths of a pixel. Sample long enough to span
+      // an extremum even on a high-refresh display.
+      const start = performance.now()
+      for (let i = 0; i < 10 || performance.now() - start < 350; i++) {
         await new Promise(requestAnimationFrame)
         seen.add(el.style.transform)
       }
@@ -388,6 +468,7 @@ async function settings() {
   await p.locator('.notice').waitFor()
   await press(p, 'motion-full')
   assert.equal(await p.locator('html').getAttribute('data-motion'), 'full')
+  assert.equal(await cue(), 'turn-arrival')
   assert.ok((await place()) > 3)
   await p.reload()
   await still(p)
@@ -409,6 +490,7 @@ async function settings() {
 // Robots play whole rounds straight into the scene, from live objects (practice) then from copies (room).
 async function tricks() {
   const p = await open(1280, 800, {}, '/?proto=club')
+  await p.locator('#play .hand-card').first().waitFor()
   const issues = await p.evaluate(async () => {
     const { mount } = await import('/scene/scene.js')
     const { sandbox } = await import('/table.js')
@@ -491,6 +573,7 @@ async function unread() {
 // Variants may hold 8 contracts or 12 moves with long names: each must stay within reach.
 async function crowded() {
   const p = await open(1280, 800, {}, '/?proto=club')
+  await p.locator('#play').waitFor({ state: 'attached' })
   for (const [width, height] of [
     [320, 568],
     [375, 812],
@@ -549,7 +632,110 @@ async function crowded() {
 }
 
 const only = process.argv[2]
+async function controls() {
+  const p = await open(1366, 820, {}, '/?proto=club')
+  await still(p)
+  for (const [width, height] of [
+    [1366, 820],
+    [320, 568],
+  ]) {
+    await p.setViewportSize({ width, height })
+    await p.locator(width === 320 ? '.scene.narrow' : '.scene:not(.narrow)').waitFor()
+    const draw = await p.locator('.moves .draw-action').boundingBox()
+    const play = await p.locator('.moves .play-action').boundingBox()
+    const sort = await p.locator('.order-bar button').last().boundingBox()
+    assert.ok(draw.height > sort.height && play.height > sort.height && sort.height >= 44)
+    assert.ok(draw.x < play.x && play.x < sort.x)
+    assert.ok(Math.abs((draw.x + sort.x + sort.width) / 2 - width / 2) < 3)
+    assert.ok(Math.abs(draw.y + draw.height / 2 - sort.y - sort.height / 2) < 5)
+    const seat = await p.locator('.home-seat .self .portrait').boundingBox()
+    const table = await p.locator('.felt').boundingBox()
+    const edge = table.y + table.height
+    assert.ok(seat.y < edge && seat.y + seat.height > edge)
+    assert.ok(seat.y + seat.height < draw.y)
+    assert.equal(await p.locator('.home-seat [role=status]').innerText(), 'À toi de jouer')
+  }
+}
+
+// Exercise real Web Audio decoding and playback. Only observe new sources, never replace them.
+async function soundscape() {
+  const p = await open(1280, 800, { reducedMotion: 'reduce' }, '/?proto=club')
+  await p.addInitScript(() => {
+    window.heard = []
+    const sample = AudioBufferSourceNode.prototype.start
+    const stop = AudioBufferSourceNode.prototype.stop
+    const note = OscillatorNode.prototype.start
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      window.heard.push(this.loop ? 'loop' : args[1])
+      return sample.apply(this, args)
+    }
+    AudioBufferSourceNode.prototype.stop = function (...args) {
+      if (this.loop) window.heard.push('stop')
+      return stop.apply(this, args)
+    }
+    OscillatorNode.prototype.start = function (...args) {
+      window.heard.push(this.type)
+      return note.apply(this, args)
+    }
+  })
+  await p.reload()
+  await still(p)
+  const heard = (value) => p.waitForFunction((value) => window.heard.includes(value), value)
+  await press(p, 'settings')
+  assert.equal(await p.isChecked('[name=music]'), false)
+  await p.check('[name=music]')
+  await heard('loop')
+  await p.keyboard.press('Escape')
+  await heard('stop')
+  await press(p, 'settings')
+  assert.equal(await p.isChecked('[name=music]'), false)
+  await p.fill('[name=musicVolume]', '18')
+  await p.fill('[name=effectsVolume]', '61')
+  await submit(p)
+  await p.waitForFunction(() => window.heard.filter((x) => x === 'loop').length === 2)
+  await p.waitForFunction(
+    () => localStorage.musicVolume === '18' && !localStorage['pending:musicVolume'],
+  )
+  await p.reload()
+  await still(p)
+  await press(p, 'settings')
+  assert.equal(await p.inputValue('[name=musicVolume]'), '18')
+  assert.equal(await p.inputValue('[name=effectsVolume]'), '61')
+  await heard('loop')
+  await submit(p)
+  const reverse = p.locator('.hand-card').nth(3)
+  await reverse.press('Enter')
+  await heard(0)
+  await reverse.press('Enter')
+  await heard(0.25)
+  await reverse.press('Enter')
+  await press(p, 'play')
+  await heard('triangle')
+  await heard(0.5)
+  await press(p, 'stop')
+  await heard('stop')
+  assert.equal(await p.evaluate(() => window.heard.filter((x) => x === 'loop').length), 1)
+  await p.goto(url + '/?proto=club')
+  await still(p)
+  await press(p, 'settings')
+  await p.getByRole('checkbox', { name: 'Effets sonores' }).uncheck()
+  await submit(p)
+  await heard('loop')
+  await p.evaluate(() => (window.heard.length = 0))
+  await p.locator('.hand-card').nth(2).press('Enter')
+  await p.waitForTimeout(100)
+  assert.deepEqual(await p.evaluate(() => window.heard), [])
+  await press(p, 'settings')
+  await p.getByRole('checkbox', { name: 'Effets sonores' }).check()
+  await submit(p)
+  await p.locator('.stock').click()
+  await heard(1)
+}
+
 const jobs = {
+  soundscape,
+  controls,
+  interrupt,
   resumeRing,
   keyboardPlay,
   wheelFocus,

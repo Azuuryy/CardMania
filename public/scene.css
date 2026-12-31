@@ -272,6 +272,9 @@ body.full-table .exit-screen {
   color: var(--ink);
   box-shadow: 0 5px 0 var(--ink);
 }
+.table-page .notice[hidden] {
+  display: none;
+}
 .notice p {
   color: var(--ink);
   font-weight: 750;
@@ -331,6 +334,7 @@ body.full-table .exit-screen {
   min-height: 44px;
 }
 .scene .moves button,
+.scene .calls button,
 .scene .square,
 .notice button {
   min-width: 44px;
@@ -348,7 +352,7 @@ body.full-table .exit-screen {
 .notice button.main {
   background: var(--sun);
 }
-.scene :is(.moves button, .square):active:not(:disabled) {
+.scene :is(.moves button, .calls button, .square):active:not(:disabled) {
   translate: 0 3px;
   box-shadow: 0 1px 0 var(--ink);
 }
@@ -463,10 +467,92 @@ html[data-motion='full'] .rotation {
   line-height: 1.2;
   font-weight: 1000;
 }
-.chair.playing .portrait svg {
+.chair.playing .portrait::before,
+.chair.playing .portrait::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.chair.playing .portrait::before {
+  z-index: -1;
+  background: var(--sun);
+  border: 3px solid var(--ink);
   box-shadow:
-    0 0 0 5px var(--sun),
-    0 0 0 8px var(--ink);
+    0 0 0 2px var(--sun),
+    0 0 20px 6px #ffcf34aa;
+}
+.chair.playing .portrait::after {
+  border: 2px solid var(--sun);
+  inset: -12px;
+}
+.chair.playing .badge {
+  background: var(--sun);
+}
+.chairs .playing .guest {
+  z-index: 2;
+  margin-top: 3px;
+}
+.scene:is(.narrow, .flat) .east .badge {
+  right: -4px;
+}
+.chair.playing .guest strong::before {
+  content: '';
+  display: inline-block;
+  margin-right: 5px;
+  border-block: 0.32em solid transparent;
+  border-left: 0.5em solid var(--ink);
+}
+html[data-motion='full'] .chair.playing .portrait::after {
+  animation: seat-pulse 1.8s ease-out infinite;
+}
+@keyframes seat-pulse {
+  0% {
+    transform: scale(0.94);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  80%,
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+/* A stationary edge remains in reduced-motion mode. The game and header stay interactive. */
+.scene.my-turn::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 32;
+  box-shadow:
+    inset 0 0 0 3px #ffda47bf,
+    inset 0 0 26px #ffce343d;
+}
+html[data-motion='full'] .scene.my-turn::after {
+  animation: turn-arrival 1.45s ease-out;
+}
+@keyframes turn-arrival {
+  0% {
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+    box-shadow:
+      inset 0 0 0 6px var(--sun),
+      inset 0 0 10vmin 2vmin #ffc031a6;
+  }
+}
+html[data-motion='full'] .scene.my-turn .home-seat {
+  animation: seat-arrival 0.48s cubic-bezier(0.2, 1.65, 0.45, 1);
+}
+@keyframes seat-arrival {
+  from {
+    transform: translateY(6px) scale(0.92);
+  }
 }
 .chair.away .portrait {
   filter: grayscale(1);
@@ -833,22 +919,139 @@ html[data-motion='full'] .rotation {
   outline: 3px solid var(--ink);
 }
 
+/* Reaction controls */
+.center .draw-total,
+.scene .seat-report {
+  z-index: 8;
+  border: 3px solid var(--ink);
+  box-shadow: 0 4px var(--ink);
+  background: var(--sun);
+  color: var(--ink);
+  font-weight: 1000;
+}
+.center .draw-total {
+  z-index: 13;
+  top: calc(var(--cw) * var(--scale) * -0.65);
+  left: calc(var(--cw) * var(--scale) * 0.46);
+  padding: 1px 12px;
+  font-size: clamp(18px, 3vw, 29px);
+  border-radius: 18px;
+  pointer-events: none;
+}
+.scene .seat-report {
+  position: absolute;
+  pointer-events: auto;
+  left: -22px;
+  top: -22px;
+  width: 44px;
+  border-radius: 50%;
+  font-size: 24px;
+}
+.calls,
+.reports {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.calls {
+  flex: none;
+  max-width: min(42%, 400px);
+}
+.reports {
+  padding: 4px 4px 8px;
+  margin: -4px;
+  overflow-x: auto;
+  touch-action: pan-x;
+}
+.scene .calls button {
+  min-height: 48px;
+  padding: 4px 12px;
+  gap: 6px;
+  font-size: 15px;
+  line-height: 1.1;
+}
+.scene .calls .arm-call {
+  background: var(--sun);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 46%;
+}
+.scene .calls .arm-call[aria-pressed='true'] {
+  background: #74efc3;
+  box-shadow:
+    0 2px var(--ink),
+    0 0 0 3px #fffbee;
+}
+.arm-call[aria-pressed='true']::before {
+  content: '✓ ';
+}
+.scene .calls .report-call {
+  flex: none;
+  background: #ff9285;
+}
+.scene .calls .report-call:disabled {
+  opacity: 1;
+  background: #f3d9d2;
+  color: #674842;
+  box-shadow: 0 2px var(--ink);
+  cursor: default;
+}
+.report-call svg {
+  width: 18px;
+  height: 18px;
+}
+.report-call small {
+  display: block;
+  color: inherit;
+  font-size: 12px;
+  max-width: 12ch;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+html[data-motion='full'] .scene :is(.seat-report, .draw-total, .report-call:enabled) {
+  animation: reaction-in 0.38s cubic-bezier(0.2, 1.8, 0.4, 1);
+}
+@keyframes reaction-in {
+  from {
+    scale: 0.45;
+    rotate: -12deg;
+  }
+}
 /* Controls */
 .dock {
   position: absolute;
   z-index: 20;
-  left: 0;
-  right: 0;
-  top: var(--dock-y);
-  display: grid;
-  grid-template-columns: 1fr minmax(0, auto) auto 1fr;
+  inset: var(--dock-y) 0 auto;
+  display: flex;
   align-items: center;
-  gap: 8px 12px;
-  padding: 0 max(3vw, 12px) 4px;
+  justify-content: center;
+  gap: 16px;
+  padding: 0 max(3vw, 12px) 5px;
   pointer-events: none;
 }
 .dock > * {
   pointer-events: auto;
+}
+.dock > :empty {
+  display: none;
+}
+.home-seat {
+  position: absolute;
+  z-index: 14;
+  left: var(--fx);
+  bottom: calc(100% - var(--seat-edge) + 21px);
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(620px, calc(100% - 44px));
+  border-radius: 36px 18px 18px 36px;
+  background: var(--ink);
+  padding: 0 6px 0 0;
+  box-shadow: 0 4px 0 #0004;
+  pointer-events: none;
 }
 .chair.self {
   position: static;
@@ -856,53 +1059,62 @@ html[data-motion='full'] .rotation {
   height: auto;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 17px;
   min-width: 0;
-  pointer-events: none;
+  flex: none;
 }
 .self .portrait {
   position: relative;
   flex: none;
   translate: none;
-  width: 50px;
-  height: 50px;
 }
-.self .guest {
+.scene .self .guest {
   position: static;
   translate: none;
   justify-items: start;
-  min-width: 0;
+}
+.scene .self .guest strong {
+  padding: 0;
+  color: var(--card);
+  background: none;
+}
+.scene .self.playing .guest strong::before {
+  display: none;
+}
+.scene .self .guest small {
+  padding-inline: 0;
+  margin-top: 0;
 }
 .table-info {
   display: grid;
-  justify-items: center;
   min-width: 0;
-  pointer-events: none;
+  justify-items: center;
+  padding-block: 5px;
 }
 .table-info h3 {
   max-width: 100%;
-  padding: 8px 18px;
-  border: 3px solid var(--ink);
-  border-radius: 14px;
-  background: var(--card);
-  color: var(--ink);
-  font-weight: 900;
-  font-size: 18px;
+  padding: 7px 14px;
+  border-radius: 13px;
+  background: #ffffff19;
+  color: var(--card);
+  font-weight: 850;
+  font-size: 16px;
   line-height: 1.15;
   text-align: center;
   overflow-wrap: anywhere;
 }
 .table-info h3:is(.yes, .win) {
   background: var(--sun);
+  color: var(--ink);
 }
 .table-info h3.no {
   background: #ff9c92;
+  color: var(--ink);
 }
 .table-info > span {
+  overflow-wrap: anywhere;
   max-width: 100%;
-  padding: 2px 11px 3px;
-  border-radius: 0 0 10px 10px;
-  background: var(--ink);
+  padding: 2px 6px 0;
   font-size: 13px;
   font-weight: 650;
   text-align: center;
@@ -928,10 +1140,10 @@ html[data-motion='full'] .rotation {
   padding: 0;
 }
 .moves {
-  justify-self: end;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 8px;
   /* A variant may offer a dozen moves: they scroll here instead of leaving the screen. */
   max-height: max(116px, 28dvh);
@@ -945,6 +1157,48 @@ html[data-motion='full'] .rotation {
   max-width: 100%;
   white-space: normal;
   overflow-wrap: break-word;
+}
+.scene .moves :is(.draw-action, .play-action) {
+  min-width: 150px;
+  min-height: 54px;
+  font-size: 19px;
+  padding: 0 22px;
+  gap: 9px;
+}
+.scene .moves .draw-action:enabled {
+  background: #7af0c6;
+}
+.scene .moves .play-action:enabled {
+  background: var(--sun);
+}
+.scene .moves :is(.draw-action, .play-action):enabled:hover {
+  filter: brightness(1.08);
+}
+.scene .moves :is(.draw-action, .play-action) svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 2.5;
+}
+.scene .moves .play-action svg {
+  fill: currentColor;
+}
+.scene .moves .play-action:disabled {
+  background: #dfdbca;
+  color: #545062;
+}
+.scene .order-bar .square {
+  background: var(--ink);
+  color: var(--card);
+  border-color: #ffffff30;
+  box-shadow: 0 3px 0 #0004;
+}
+.scene .order-bar .square[aria-pressed='true'] {
+  background: var(--card);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.scene .order-bar .square:hover {
+  border-color: var(--sun);
 }
 .moves .wait {
   padding: 8px 14px;
@@ -977,36 +1231,65 @@ html[data-motion='full'] .rotation {
   padding: 8px;
 }
 .scene.narrow:not(.flat) .dock {
-  display: flex;
+  container-type: inline-size;
   flex-wrap: wrap;
-  justify-content: space-between;
+  gap: 8px;
+  padding: 0 9px 5px;
+}
+.scene:is(.narrow, .flat) .home-seat {
+  max-width: calc(100% - 32px);
   gap: 7px;
-  padding: 0 10px 4px;
+  bottom: calc(100% - var(--seat-edge) + 17px);
 }
-.scene.narrow:not(.flat) .chair.self {
-  display: none;
+.scene.narrow .self .guest {
+  max-width: 78px;
 }
-.scene.narrow:not(.flat) .table-info {
-  flex: 1;
-  justify-items: start;
+.scene:is(.narrow, .flat) .table-info h3 {
+  font-size: 14px;
+  padding: 5px 9px;
+  border-radius: 10px;
 }
-.scene.narrow:not(.flat) .table-info > span {
-  text-align: left;
-}
-.scene.narrow .table-info h3 {
-  font-size: 15px;
-  padding: 5px 13px;
-}
-.scene.narrow .table-info > span {
+.scene:is(.narrow, .flat) .table-info > span {
   font-size: 12px;
 }
+.scene.narrow .calls {
+  max-width: 100%;
+  justify-content: center;
+}
+.scene.narrow .calls button {
+  font-size: 14px;
+  padding: 3px 8px;
+  min-height: 44px;
+}
+.scene.flat .calls:not(:empty) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex-direction: column;
+  max-width: 100%;
+}
+.scene.flat .calls .arm-call,
+.scene.flat .reports {
+  max-width: 100%;
+}
 .scene.narrow .moves {
-  flex: 1 1 100%;
   gap: 6px;
+  max-width: 100%;
 }
 .scene.narrow .moves button {
   padding: 0 11px;
   font-size: 14px;
+}
+.scene:is(.narrow, .flat) .moves :is(.draw-action, .play-action) {
+  min-height: 48px;
+  min-width: 98px;
+  padding: 0 10px;
+  font-size: 16px;
+  gap: 5px;
+}
+.scene:is(.narrow, .flat) .moves :is(.draw-action, .play-action) svg {
+  width: 18px;
+  height: 18px;
 }
 .scene.flat .dock {
   inset: 0 0 0 auto;
@@ -1020,11 +1303,8 @@ html[data-motion='full'] .rotation {
   overflow: auto;
   touch-action: pan-y;
 }
-.scene.flat .moves,
-.scene.flat .table-info {
-  flex: none;
-}
 .scene.flat .moves {
+  flex: none;
   max-height: none;
   overflow: visible;
 }
@@ -1032,9 +1312,110 @@ html[data-motion='full'] .rotation {
 .scene.flat .order-bar {
   justify-content: center;
 }
-.scene.flat .chair.self,
+/* Keep the portrait and team/score visible. Give long prompts the name's space on small screens. */
+@media (max-width: 375px), (max-height: 360px) {
+  .scene.narrow .home-seat:has(.table-info > span:not(:empty)) .guest:not(:has(small)) {
+    display: none;
+  }
+  .scene.narrow .home-seat {
+    gap: 14px;
+  }
+  .scene.narrow .table-info {
+    padding-block: 2px;
+  }
+  .scene.narrow .table-info h3 {
+    font-size: 13px;
+    padding: 4px 7px;
+  }
+}
+@container (max-width:320px) {
+  .scene.narrow .moves :is(.draw-action, .play-action) {
+    font-size: 15px;
+    min-width: 90px;
+    gap: 4px;
+    padding: 0 6px;
+  }
+}
+.scene.flat .home-seat {
+  bottom: calc(100% - var(--seat-edge) + 8px);
+  max-width: calc(100% - 220px);
+}
+.scene.flat .moves :is(.draw-action, .play-action) {
+  width: 100%;
+}
 .scene.flat .chairs .backs {
   display: none;
+}
+
+/* The borrowed cards stay on the felt, above the muted discard. */
+.scene .inspection {
+  position: absolute;
+  z-index: 12;
+  left: var(--fx);
+  translate: -50% -50%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  max-width: calc(var(--fw) - 16px);
+  width: max-content;
+  padding: 0;
+  background: none;
+  border: none;
+}
+.inspection > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 5px 4px 11px;
+  border-radius: 20px;
+  background: var(--ink);
+  color: var(--card);
+  font-size: clamp(13px, 1.15vw, 17px);
+  box-shadow: 0 3px 0 #0003;
+}
+.inspection strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inspection .glyph {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  color: var(--sun);
+}
+.inspection b {
+  font-variant-numeric: tabular-nums;
+  background: var(--sun);
+  color: var(--ink);
+  padding: 2px 8px;
+  white-space: nowrap;
+  border-radius: 20px;
+}
+.scene.flat .inspection > span {
+  font-size: 12px;
+  padding-block: 2px;
+}
+.scene.inspecting :is(.on-table, .stock, .pack, .rotation, .center, .places, .tray) {
+  visibility: hidden;
+}
+html[data-motion='full'] .scene.inspecting .chairs .backs {
+  transition: opacity 0.15s;
+}
+.scene.inspecting .chairs .showing .backs {
+  opacity: 0;
+}
+.scene.inspecting .look-card .shade {
+  background: #0b152266;
+}
+html[data-motion='full'] .inspection:not([hidden]) {
+  animation: look-in 0.35s ease-out;
+}
+@keyframes look-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 /* Colour wheel */

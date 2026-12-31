@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { act, deal, deck, settings } from '../game.js'
 import { blank, upgrade } from '../public/games.js'
 import { deckSize, blocked } from '../public/rules.js'
+import { pack, unpack } from '../public/gamefile.js'
 import { moveRule, syncLinks } from '../public/arrange.js'
 
 const rule = (name, op, scope = 'ordered', when = []) => ({
@@ -23,6 +24,38 @@ function play(rules) {
   act(r, r.players[0], { action: 'play', ids: [r.players[0].hand[0].id] })
   return r
 }
+test('Grand paquet · copies, export, import, distribution et pioche', () => {
+  const cfg = settings('libre', {
+    ...blank,
+    copies: 99,
+    extras: [{ symbol: '★', ranks: 'X Y', type: 'trump', copies: 13 }],
+    actionCards: [
+      { id: 'sun', name: 'Soleil', icon: '', copies: 10 },
+      { id: 'moon', name: 'Lune', icon: '', copies: 301, neutral: true },
+    ],
+  })
+  const restored = unpack(pack({ key: 'libre', cfg })).cfg
+  const size = 52 * 99 + 2 * 13 + 4 * 10 + 301
+  assert.equal(deckSize(restored), size)
+  const r = { cfg: restored, players: [{ name: 'Ada' }, { name: 'Lou' }] }
+  deal(r)
+  const all = [...r.stock, ...r.players.flatMap((p) => p.hand)]
+  assert.equal(new Set(all.map((c) => c.id)).size, size)
+  assert.equal(new Set(all).size, size)
+  assert.equal(all.filter((c) => c.actionId === 'moon').length, 301)
+  assert.equal(all.filter((c) => c.actionId === 'sun').length, 40)
+  assert.equal(all.filter((c) => c.type === 'trump').length, 26)
+  assert.equal(r.stock.length, size - 10)
+  act(r, r.players[0], { action: 'draw' })
+  assert.equal(r.stock.length, size - 11)
+  assert.equal(r.players[0].hand.length, 6)
+})
+
+test('Un paquet impossible à matérialiser est refusé avant allocation', () => {
+  const cfg = settings('libre', { ...blank, copies: 2 ** 32 })
+  assert.throws(() => deck(cfg), /Mémoire/)
+})
+
 test('Tilt · quinze faces par couleur et trois jokers, actions indépendantes des numéros', () => {
   const cfg = settings('prisme'),
     cards = deck(cfg)

@@ -193,6 +193,7 @@ export function validatePlan(cfg, check, deckSize) {
         'Action ou condition de phase inconnue.',
       )
       const meta = library[s.op]
+      check(!['matchNext', 'stackDraw'].includes(s.op), 'Cet effet exige une pose sans phases.')
       if (meta.input) inputs++
       if (meta.arg === 'phase') check(ids.has(s.value), 'Choisis une phase de destination valide.')
       if (meta.arg === 'number')
@@ -204,7 +205,7 @@ export function validatePlan(cfg, check, deckSize) {
         )
       if (setup)
         check(
-          !meta.input && !['choose', 'skip', 'again', 'rank'].includes(s.op),
+          !meta.input && !['choose', 'skip', 'again', 'rank', 'forfeit'].includes(s.op),
           'Cette action exige un tour de jeu.',
         )
     }

@@ -1,0 +1,272 @@
+{
+  "format": "cardmania",
+  "version": 1,
+  "key": "prisme",
+  "cfg": {
+    "version": 2,
+    "opening": [],
+    "phases": [],
+    "limit": 0,
+    "trumpRanks": "",
+    "trumpPoints": "",
+    "min": 2,
+    "max": 8,
+    "hand": 5,
+    "tokens": 0,
+    "turns": true,
+    "replace": true,
+    "draw": true,
+    "recycle": true,
+    "flip": true,
+    "pass": "none",
+    "collect": false,
+    "colors": true,
+    "copies": 1,
+    "extras": [],
+    "reserve": 0,
+    "reduceAt": 0,
+    "auction": [],
+    "partnerAt": 0,
+    "points": "",
+    "goals": "",
+    "baseScore": 0,
+    "exchange": 0,
+    "ranks": "1 2 3 4 5 6 7 8 9 10 11",
+    "suits": "Rouge Bleu Jaune Vert",
+    "rules": [
+      {
+        "name": "Une carte à la fois",
+        "on": "guard",
+        "any": false,
+        "off": false,
+        "when": [
+          {
+            "test": "count",
+            "value": 1
+          }
+        ],
+        "then": []
+      },
+      {
+        "name": "Même couleur, numéro ou action",
+        "on": "guard",
+        "any": true,
+        "off": false,
+        "when": [
+          {
+            "test": "matchSuit"
+          },
+          {
+            "test": "matchRank"
+          },
+          {
+            "test": "wild"
+          }
+        ],
+        "then": []
+      },
+      {
+        "name": "Remporter la manche",
+        "on": "play",
+        "any": false,
+        "off": false,
+        "when": [
+          {
+            "test": "left",
+            "value": 0
+          }
+        ],
+        "then": [
+          {
+            "op": "win"
+          }
+        ]
+      },
+      {
+        "name": "Sauter un tour",
+        "on": "play",
+        "any": false,
+        "off": false,
+        "when": [
+          {
+            "test": "card",
+            "value": "pause"
+          }
+        ],
+        "then": [
+          {
+            "op": "skip"
+          }
+        ]
+      },
+      {
+        "name": "Inverser le sens",
+        "on": "play",
+        "any": false,
+        "off": false,
+        "when": [
+          {
+            "test": "card",
+            "value": "reverse"
+          }
+        ],
+        "then": [
+          {
+            "op": "reverse"
+          }
+        ]
+      },
+      {
+        "name": "Pioche double",
+        "on": "play",
+        "any": false,
+        "off": false,
+        "when": [
+          {
+            "test": "card",
+            "value": "draw"
+          }
+        ],
+        "then": [
+          {
+            "op": "stackDraw",
+            "value": 2,
+            "same": true,
+            "replies": ["wave"],
+            "optional": true,
+            "keep": false
+          }
+        ]
+      },
+      {
+        "name": "Choisir la couleur",
+        "on": "play",
+        "any": false,
+        "off": false,
+        "when": [
+          {
+            "test": "card",
+            "value": "free"
+          }
+        ],
+        "then": [
+          {
+            "op": "choose"
+          }
+        ]
+      },
+      {
+        "name": "Écho · rejouer",
+        "on": "play",
+        "any": false,
+        "off": false,
+        "when": [
+          {
+            "test": "card",
+            "value": "echo"
+          }
+        ],
+        "then": [
+          {
+            "op": "again"
+          }
+        ]
+      },
+      {
+        "name": "Onde",
+        "on": "play",
+        "any": false,
+        "off": false,
+        "when": [
+          {
+            "test": "card",
+            "value": "wave"
+          }
+        ],
+        "then": [
+          {
+            "op": "stackDraw",
+            "value": 4,
+            "dispute": {
+              "condition": "suit",
+              "success": {
+                "effect": "return",
+                "extra": 0,
+                "keep": true,
+                "then": [{ "op": "peek", "who": "challenger", "value": 5 }]
+              },
+              "failure": {
+                "effect": "accept",
+                "extra": 2,
+                "keep": false,
+                "then": [{ "op": "peek", "who": "challenger", "value": 5 }]
+              }
+            },
+            "same": true,
+            "replies": [],
+            "optional": true,
+            "keep": false
+          },
+          {
+            "op": "choose"
+          }
+        ]
+      }
+    ],
+    "notes": "Réponds au +2 avec un +2 ou une Onde +4. Après une Onde, seule une autre Onde peut renchérir. Conteste une Onde si son auteur avait la couleur demandée. Si tu te trompes, tu pioches deux cartes de plus. Si tu acceptes le cumul, ton tour se termine. Après une pioche volontaire, tu peux jouer la carte reçue. Annonce « Une carte ! » avant le prochain coup.",
+    "title": "Tilt ! · Réactions",
+    "actionCards": [
+      {
+        "id": "echo",
+        "name": "Écho",
+        "copies": 1,
+        "icon": "rotate-ccw"
+      },
+      {
+        "id": "pause",
+        "name": "Pause",
+        "copies": 1,
+        "icon": "ban"
+      },
+      {
+        "id": "reverse",
+        "name": "Inversion",
+        "copies": 1,
+        "icon": "repeat-2"
+      },
+      {
+        "id": "draw",
+        "name": "Pioche double",
+        "copies": 2,
+        "icon": ""
+      },
+      {
+        "id": "free",
+        "name": "Libre",
+        "copies": 3,
+        "neutral": true,
+        "icon": "palette"
+      },
+      {
+        "id": "wave",
+        "name": "Onde",
+        "icon": "",
+        "copies": 3,
+        "neutral": true
+      }
+    ],
+    "drawPolicy": {
+      "when": "always",
+      "after": "last",
+      "limit": 1
+    },
+    "announcement": {
+      "label": "Une carte !",
+      "count": 1,
+      "audience": "opponents",
+      "seconds": 0,
+      "penalty": 2,
+      "falsePenalty": 0
+    }
+  }
+}
