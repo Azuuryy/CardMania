@@ -85,7 +85,7 @@ const http = createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
     return res.end(JSON.stringify({ revision: /^[a-f0-9]{40}$/.test(revision) ? revision : 'local' }))
   }
-  if (!Object.hasOwn(files, path)) return res.writeHead(404).end()
+  if (!Object.hasOwn(files, path)) return res.writeHead(404, { 'Cache-Control': 'no-store' }).end()
   const [file, mime] = files[path]
   try {
     let data = await readFile(new URL(file, import.meta.url))
@@ -102,7 +102,7 @@ const http = createServer(async (req, res) => {
     })
     res.end(data)
   } catch {
-    res.writeHead(500).end()
+    res.writeHead(500, { 'Cache-Control': 'no-store' }).end()
   }
 })
 http.on('close', preferences.close)
