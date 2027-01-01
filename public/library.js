@@ -193,6 +193,7 @@ export function validatePlan(cfg, check, deckSize) {
         'Action ou condition de phase inconnue.',
       )
       const meta = library[s.op]
+      check(s.op !== 'redeal', 'La redistribution exige la fin des enchères.')
       check(!['matchNext', 'stackDraw'].includes(s.op), 'Cet effet exige une pose sans phases.')
       if (meta.input) inputs++
       if (meta.arg === 'phase') check(ids.has(s.value), 'Choisis une phase de destination valide.')

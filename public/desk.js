@@ -48,6 +48,8 @@ export function glyph(name) {
       'inbox',
       'hand-coins',
       'trophy',
+      'crown',
+      'star',
       'users',
       'circle-stop',
       'arrow-right',

@@ -52,7 +52,7 @@ export function resolveDrop(r, ids, slot) {
 
 export function bind(root, state, { place: placeHand, peek, choose, drop, sort }) {
   const layer = root.querySelector('.cards')
-  const control = (t) => t.closest?.('button, [data-action], details, .tray, .notice')
+  const control = (t) => t.closest?.('button, [data-action], details, .tray, .sheet, .notice')
   const point = (e) => {
     const box = root.getBoundingClientRect()
     return { x: e.clientX - box.left, y: e.clientY - box.top }

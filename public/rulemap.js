@@ -9,6 +9,7 @@ export const zones = {
   draw: 'Après une pioche',
   pass: 'Après une passe',
   deal: 'Après la distribution',
+  auctionEnd: 'Fin des enchères',
   collect: 'Après un ramassage',
   bet: 'Après une mise',
   manual: 'Après une commande',

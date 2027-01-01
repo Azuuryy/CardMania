@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { sideCards } from '../public/engine.js'
 import assert from 'node:assert/strict'
 import { settings, deal, act, deck, botMove } from '../game.js'
 import { blank, presets, upgrade } from '../public/games.js'
@@ -149,11 +150,71 @@ test('Enchères, appel, réserve, écart et score de 3 à 5 joueurs', () => {
 test('Passe générale et contrat sans écart', () => {
   const r = game('tarot', 4)
   r.players.forEach((p) => act(r, p, { action: 'bid', value: -1 }))
-  assert.equal(r.phase, 'finished')
-  deal(r)
-  act(r, r.players[0], { action: 'bid', value: 3 })
+  assert.equal(r.phase, 'playing')
+  assert.equal(r.turn, 1)
+  assert.equal(r.offers, 0)
+  assert.equal(r.reserve.length, 6)
+  assert.equal(r.players.every((p) => p.hand.length === 18), true)
+  act(r, r.players[1], { action: 'bid', value: 3 })
   assert.equal(r.stage, 'play')
-  assert.equal(r.players[0].won.length, 0)
+  assert.equal(r.players[1].won.length, 0)
+})
+test('Fin des enchères · plusieurs passes générales, ancienne variante et contrat pris', () => {
+  for (const n of [3, 4, 5]) {
+    const r = game('tarot', n)
+    for (let j = 0; j < 2 * n; j++) {
+      act(r, r.players[r.turn], { action: 'bid', value: -1 })
+      assert.equal(r.offers, (j + 1) % n)
+      assert.equal(r.stage, 'bid')
+      assert.equal(r.turn, (j + 1 + Math.floor((j + 1) / n)) % n)
+    }
+    act(r, r.players[r.turn], { action: 'bid', value: 0 })
+    for (let j = 1; j < n; j++) act(r, r.players[r.turn], { action: 'bid', value: -1 })
+    assert.equal(r.taker, 2)
+    assert.equal(r.stage, n === 5 ? 'call' : 'discard')
+  }
+  const old = game('tarot', 3, { rules: presets.tarot.rules.filter((v) => v.on !== 'auctionEnd') })
+  old.players.forEach((p) => act(old, p, { action: 'bid', value: -1 }))
+  assert.equal(old.phase, 'finished')
+})
+test('Chien et écart · choix du preneur et masquage par siège', () => {
+  const r = game('tarot', 4)
+  const hidden = Array(6).fill(null)
+  const dog = [...r.reserve]
+  assert.deepEqual(sideCards(r, 1), { dog: hidden })
+  r.players.forEach((p, i) => act(r, p, { action: 'bid', value: i === 1 ? 0 : -1 }))
+  assert.deepEqual(sideCards(r, 1).dog, dog)
+  assert.deepEqual(sideCards(r, -1), { dog: hidden })
+  const p = r.players[1]
+  assert.throws(() => act(r, p, { action: 'discard', ids: [] }))
+  botMove(r)
+  const { discard } = sideCards(r, 1)
+  assert.equal(discard.length, 6)
+  assert.ok(discard.every((c) => !p.hand.includes(c)))
+  for (const seat of [-1, 0, 2, 3])
+    assert.deepEqual(sideCards(r, seat), { dog: hidden, discard: hidden })
+  for (let i = 0; i < 4; i++) botMove(r)
+  assert.equal(sideCards(r, 0).trick.length, 4)
+  assert.deepEqual(sideCards(r, 1).discard, discard)
+  r.cfg.showDiscard = r.cfg.showDog = true
+  assert.deepEqual(sideCards(r, -1).discard, discard)
+  assert.deepEqual(sideCards(r, -1).dog, dog)
+  deal(r)
+  assert.deepEqual(sideCards(r, 1), { dog: hidden })
+  for (const value of [2, 3]) {
+    const q = game('tarot', 4, { showDog: true })
+    act(q, q.players[0], { action: 'bid', value })
+    while (q.stage === 'bid') act(q, q.players[q.turn], { action: 'bid', value: -1 })
+    assert.deepEqual(sideCards(q, 0), { dog: hidden })
+  }
+})
+test('Fin des enchères · la règle fonctionne aussi à la belote', () => {
+  const rules = presets.belote.rules.concat(presets.tarot.rules.filter((v) => v.on === 'auctionEnd'))
+  const r = game('belote', 4, { rules })
+  r.players.forEach((p) => act(r, p, { action: 'bid', value: -1 }))
+  assert.equal(r.stage, 'bid')
+  assert.equal(r.offers, 0)
+  assert.equal(r.turn, 1)
 })
 test('Fournir, couper, monter et exception', () => {
   const r = game('tarot', 4),

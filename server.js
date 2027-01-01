@@ -9,7 +9,8 @@ import {
   spaces,
 } from './public/teams.js'
 import { canBot } from './public/rules.js'
-import { nextReaction, inspectionView } from './public/engine.js'
+import { nextReaction, inspectionView, sideCards } from './public/engine.js'
+import { settle, rotate, renew, forget } from './public/score.js'
 import { callOptions } from './game.js'
 import { createServer } from 'node:http'
 import { openSettings } from './settings.js'
@@ -47,6 +48,7 @@ const files = {
   '/tokens.js': ['public/tokens.js', 'text/javascript'],
   '/mapview.js': ['public/mapview.js', 'text/javascript'],
   '/scene/lobby.js': ['public/scene/lobby.js', 'text/javascript'],
+  '/score.js': ['public/score.js', 'text/javascript'],
   '/teams.js': ['public/teams.js', 'text/javascript'],
   '/play.css': ['public/play.css', 'text/css'],
   '/policy.js': ['public/policy.js', 'text/javascript'],
@@ -119,7 +121,7 @@ function picked(r, me, p) {
 }
 function snapshot(r, me) {
   const seat = r.players.indexOf(me)
-  const { code, key, cfg, phase, turn, pile, pot, winner, discard, taker, dog, log, chat, revision } = r
+  const { code, key, cfg, phase, turn, pile, pot, winner, discard, taker, log, chat, revision } = r
   return {
     code,
     board: r.board,
@@ -147,9 +149,13 @@ function snapshot(r, me) {
     pile,
     pot,
     winner,
+    champs: r.champs,
+    account: r.account,
+    round: r.round,
+    final: r.final,
     discard,
     taker,
-    dog,
+    side: sideCards(r, seat),
     chat,
     revision,
     log: log.slice(-12),
@@ -170,6 +176,8 @@ function snapshot(r, me) {
       tricks: p.tricks,
       tokens: p.tokens,
       points: p.points,
+      gain: p.gain,
+      total: p.total,
       place: p.place,
       folded: p.folded,
     })),
@@ -190,6 +198,7 @@ function update(r) {
     }
     return
   }
+  settle(r)
   const wake = nextReaction(r)
   if (wake)
     r.reactionTimer = setTimeout(() => {
@@ -207,6 +216,8 @@ function update(r) {
           r.revision++
         } catch {
           r.phase = 'finished'
+          r.winner = null
+          r.champs = []
           r.log.push('Manche interrompue.')
         }
         update(r)
@@ -282,6 +293,7 @@ function lobby(r) {
     discard: 0,
     direction: 1,
   })
+  forget(r)
   for (const p of r.players)
     Object.assign(p, {
       picked: [],
@@ -410,6 +422,8 @@ wss.on('connection', (ws, req) => {
             check(r.cfg, 'Choisis un jeu avant de lancer la partie.')
             check(r.phase !== 'playing' && r.players.every((q) => q.ws || q.bot))
             for (const q of r.players) q.picked = []
+            rotate(r)
+            renew(r)
             deal(r)
           } else {
             check(r.phase === 'lobby')

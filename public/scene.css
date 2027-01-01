@@ -1079,6 +1079,57 @@ html[data-motion='full'] .scene :is(.seat-report, .draw-total, .report-call:enab
     rotate: -12deg;
   }
 }
+/* Previously shown cards stay separate from the live hand. */
+.scene .pile-toggle {
+  min-height: 46px;
+  flex: none;
+  gap: 7px;
+  padding: 6px 12px;
+  border: 3px solid var(--ink);
+  box-shadow: 0 4px var(--ink);
+  background: var(--card);
+  color: var(--ink);
+}
+.scene .pile-toggle[aria-expanded=true] {
+  background: var(--sun);
+}
+.side-piles {
+  position: absolute;
+  z-index: 18;
+  right: 12px;
+  bottom: calc(100% - var(--dock-y) + 10px);
+  width: min(292px, 100% - 24px);
+  max-height: calc(var(--dock-y) - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  background: var(--ink);
+  color: var(--card);
+  border-radius: 18px;
+  padding: 12px;
+  font-size: 14px;
+  box-shadow: 0 5px 16px #0005;
+  user-select: text;
+}
+.side-piles section + section {
+  margin-top: 12px;
+}
+.side-piles section div {
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+.side-piles .card-face {
+  aspect-ratio: 5 / 7;
+  width: 100%;
+  height: auto;
+}
+.scene.flat .side-piles {
+  right: 204px;
+  bottom: 8px;
+  max-height: calc(100% - 16px);
+}
 /* Controls */
 .dock {
   position: absolute;
@@ -1203,6 +1254,13 @@ html[data-motion='full'] .scene :is(.seat-report, .draw-total, .report-call:enab
   padding: 3px 8px;
   font-size: 12px;
 }
+.contract {
+  padding: 1px 8px;
+  border-radius: 7px;
+  background: var(--sun);
+  color: var(--ink);
+  white-space: nowrap;
+}
 .active-tone::before {
   content: '';
   display: inline-block;
@@ -1323,7 +1381,7 @@ html[data-motion='full'] .scene :is(.seat-report, .draw-total, .report-call:enab
   bottom: calc(100% - var(--seat-edge) + 17px);
 }
 .scene.narrow .self .guest {
-  max-width: 78px;
+  max-width: 126px;
 }
 .scene.narrow .calls {
   max-width: 100%;
@@ -1580,16 +1638,7 @@ html[data-motion='full'] .wheel > svg {
   max-width: 200px;
   font-size: 17px;
 }
-html[data-motion='full'] .impact.win {
-  animation: result-in 0.5s cubic-bezier(0.2, 1.8, 0.4, 1);
-}
-@keyframes result-in {
-  from {
-    transform: translate(-50%, -20%) rotate(-16deg) scale(0.2);
-    opacity: 0;
-  }
-}
-html[data-motion='full'] .impact:not(.win) {
+html[data-motion='full'] .impact {
   animation: shout 1.25s both;
 }
 @keyframes shout {
@@ -1608,6 +1657,260 @@ html[data-motion='full'] .impact:not(.win) {
   }
   100% {
     transform: translate(-50%, -110%) rotate(-3deg) scale(0.9);
+    opacity: 0;
+  }
+}
+
+/* End of a round: what it was worth, then the running totals. */
+.sheet {
+  position: absolute;
+  z-index: 13;
+  left: var(--fx);
+  top: 8px;
+  translate: -50% 0;
+  width: min(520px, calc(100% - 20px));
+  height: calc(var(--fy) + var(--fh) - 46px);
+  display: grid;
+  align-content: center;
+  pointer-events: none;
+}
+.sheet[hidden] {
+  display: none;
+}
+.sheet > div {
+  position: relative;
+  min-height: 0;
+  max-height: calc(var(--fy) + var(--fh) - 46px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 12px;
+  border: 4px solid var(--ink);
+  border-radius: 22px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 7px 0 var(--ink);
+  text-align: center;
+  pointer-events: auto;
+  touch-action: pan-y;
+  user-select: text;
+}
+.sheet p {
+  color: var(--ink);
+}
+.sheet .round {
+  font-size: 13px;
+  font-weight: 800;
+}
+.sheet h3 {
+  margin: 0 auto;
+  font-size: clamp(20px, 2.2vw, 27px);
+  font-weight: 1000;
+  line-height: 1.12;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+/* The end of the whole game stands out from the end of a round. */
+.sheet.final > div {
+  background: #fff3bf;
+}
+.sheet.final tbody :is(th, td) {
+  background: #efdf9f;
+}
+.sheet.final tbody tr:first-child :is(th, td) {
+  background: var(--sun);
+}
+.sheet .cup {
+  width: 50px;
+  height: 50px;
+  margin: 0 auto 4px;
+  display: grid;
+  place-items: center;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  background: var(--sun);
+}
+.sheet .cup .glyph {
+  width: 27px;
+  height: 27px;
+}
+.scene:is(.narrow, .flat) .sheet .cup {
+  display: none;
+}
+.sheet .count {
+  margin-top: 7px;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.6;
+}
+.sheet table {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: separate;
+  border-spacing: 0 4px;
+  font-size: 16px;
+}
+.sheet :is(th, td) {
+  padding: 4px 10px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sheet thead th {
+  padding-block: 0;
+  font-size: 12px;
+  font-weight: 750;
+}
+.sheet th:first-child {
+  width: 99%;
+  max-width: 0;
+  text-align: left;
+}
+.sheet tbody :is(th, td) {
+  background: #e9e3cd;
+}
+.sheet tbody .mine :is(th, td) {
+  background: #ffe793;
+}
+.sheet tbody th {
+  border-radius: 12px 0 0 12px;
+}
+.sheet td {
+  font-weight: 850;
+  white-space: nowrap;
+}
+.sheet td:last-child {
+  min-width: 74px;
+  border-radius: 0 12px 12px 0;
+  font-size: 19px;
+  font-weight: 1000;
+}
+.sheet .plus {
+  color: #0d6b45;
+}
+.sheet .minus {
+  color: #b3261e;
+}
+.sheet th > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.sheet .faces {
+  flex: none;
+  display: flex;
+}
+.sheet .faces svg {
+  width: 32px;
+  height: 32px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+}
+.sheet [data-group]:not([data-group='']) .faces svg {
+  box-shadow: 0 0 0 2px var(--group);
+}
+.sheet .faces svg + svg {
+  margin-left: -10px;
+}
+.sheet .who {
+  min-width: 0;
+}
+.sheet .who > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sheet .who strong {
+  line-height: 1.2;
+}
+.sheet .who small {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.sheet :is(.won, .first) {
+  flex: none;
+  display: inline-grid;
+}
+.sheet .glyph {
+  width: 18px;
+  height: 18px;
+}
+.sheet .won .glyph {
+  fill: var(--sun);
+}
+.sheet .first {
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+.sheet .shown {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+  text-align: left;
+}
+.scene:is(.narrow, .flat) .sheet > div {
+  padding: 9px 10px 7px;
+  border-radius: 18px;
+}
+.scene:is(.narrow, .flat) .sheet table {
+  margin-top: 5px;
+  border-spacing: 0 3px;
+  font-size: 15px;
+}
+.scene:is(.narrow, .flat) .sheet :is(th, td) {
+  padding: 3px 7px;
+}
+.scene:is(.narrow, .flat) .sheet .count {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.scene:is(.narrow, .flat) .sheet td:last-child {
+  min-width: 58px;
+  font-size: 17px;
+}
+@media (max-width: 360px) {
+  .sheet .won {
+    display: none;
+  }
+}
+/* On a phone on its side, the finished hand leaves its room to the scores. */
+.scene.flat .sheet {
+  z-index: 16;
+  height: calc(100% - 16px);
+}
+.scene.flat .sheet > div {
+  max-height: 100%;
+}
+/* On a very small one, they may cover the plate, never the buttons. */
+@media (max-height: 620px) {
+  .scene.narrow:not(.flat) .sheet {
+    z-index: 16;
+    height: calc(var(--dock-y) - 20px);
+  }
+  .scene.narrow:not(.flat) .sheet > div {
+    max-height: 100%;
+  }
+}
+.scene.flat .sheet .round {
+  display: none;
+}
+.scene.narrow:not(.flat) .sheet h3 {
+  font-size: 19px;
+}
+html[data-motion='full'] .sheet:not([hidden]) > div {
+  animation: sheet-in 0.5s 0.35s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+/* Let the last trick be seen and gathered first. */
+html[data-motion='full'] .sheet.late:not([hidden]) > div {
+  animation-delay: 1.3s;
+}
+@keyframes sheet-in {
+  from {
+    translate: 0 40px;
+    scale: 0.7;
     opacity: 0;
   }
 }

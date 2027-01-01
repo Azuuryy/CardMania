@@ -1,4 +1,4 @@
-import { required, sizes, spaces, distributeTeams, winners, leaders } from './teams.js'
+import { required, sizes, spaces, distributeTeams, winners, crown, leaders } from './teams.js'
 function randomInt(limit) {
   const sample = new Uint32Array(1)
   const cutoff = 2 ** 32 - (2 ** 32 % limit)
@@ -161,6 +161,9 @@ function distribute(r) {
     reserve: cards.splice(0, reserve),
     pile: [],
     used: [],
+    dog: [],
+    setAside: [],
+    lastTrick: [],
     pot: 0,
     turn: 0,
     phase: 'playing',
@@ -188,6 +191,9 @@ function distribute(r) {
     flow: null,
     lead: null,
     winner: null,
+    champs: [],
+    account: null,
+    gains: null,
     result: '',
     order: [],
     trace: [],
@@ -278,6 +284,7 @@ function draw(r, p, n, received) {
 }
 function take(r, index) {
   if (!r.pile.length || !r.players[index]) return
+  if (r.cfg.showTrick && !r.board) r.lastTrick = [...r.pile]
   const p = r.players[index],
     last = r.players.every((q) => !q.hand.length)
   for (const c of r.pile) {
@@ -322,11 +329,15 @@ function score(r) {
       ' · ' +
       (total >= goal ? '+' : '−') +
       stake
-    r.winner = total >= goal ? team.map((p) => p.name).join(' et ') : 'Défense'
+    const made = total >= goal
+    r.account = { seats: team.map((p) => players.indexOf(p)), points: total, goal, keys, stake, made }
+    crown(r, made ? team : players.filter((p) => !team.includes(p)))
+    if (!made) r.winner = 'Défense'
   } else {
-    r.winner = leaders(r, (p) => p.points)
-      .map((p) => p.name)
-      .join(' et ')
+    crown(
+      r,
+      leaders(r, (p) => p.points),
+    )
   }
   r.phase = 'finished'
 }
@@ -334,7 +345,7 @@ function forfeit(r, p) {
   const opponents = r.players.filter((q) => q !== p && (p.team == null || q.team !== p.team))
   check(opponents.length, 'Aucun adversaire.')
   r.phase = 'finished'
-  r.winner = opponents.map((q) => q.name).join(' et ')
+  crown(r, opponents)
   r.result = p.name + ' déclare forfait.'
   r.log.push(r.result)
 }
@@ -344,9 +355,7 @@ function finishRanking(r) {
   if (left.length) left[0].place = r.order.length + 1
   const winner = r.players[r.order[0]] ?? left[0]
   r.phase = 'finished'
-  r.winner = winners(r, [winner])
-    .map((q) => q.name)
-    .join(' et ')
+  crown(r, winners(r, [winner]))
 }
 // A snapshot prevents subsequent draws from leaking into an already authorised look.
 function inspectHand(r, viewer, owner, seconds, hand = r.players[owner]?.hand) {
@@ -477,9 +486,7 @@ function run(r, on, p, cards, direct, phase = r.board?.step, previous) {
           r.pot = 0
           break
         case 'win':
-          r.winner = winners(r, [p])
-            .map((q) => q.name)
-            .join(' et ')
+          crown(r, winners(r, [p]))
           r.phase = 'finished'
           break
         case 'rank': {
@@ -505,16 +512,19 @@ function run(r, on, p, cards, direct, phase = r.board?.step, previous) {
             'Équipes · ' +
             totals.join(' – ') +
             (taking == null ? '' : won[taking] ? ' · contrat réussi' : ' · contrat chuté')
-          r.winner = r.players
-            .filter((q) => won[q.team])
-            .map((q) => q.name)
-            .join(' et ')
+          r.account = { totals, taking: taking ?? null, made: taking == null ? null : won[taking] }
+          crown(
+            r,
+            r.players.filter((q) => won[q.team]),
+          )
           r.phase = 'finished'
           break
         }
         case 'score':
           score(r)
           break
+        case 'redeal':
+          return { ...flow, redeal: true }
         case 'end':
           r.phase = 'finished'
           break
@@ -576,12 +586,27 @@ function resolveReserve(r) {
   r.stage = 'play'
   if (!r.reserve.length) return
   if (contract.stock === 'take') {
+    r.dog = [...r.reserve]
     r.discard = r.reserve.length
     p.hand.push(...r.reserve.splice(0))
     sort(p)
     r.turn = r.taker
     r.stage = 'discard'
   } else if (contract.stock === 'keep') p.won.push(...r.reserve.splice(0))
+}
+// Only a taken reserve is revealed. Never derive the discard from the scoring pile.
+export function sideCards(r, seat) {
+  if (r.phase === 'lobby' || r.board) return {}
+  const own = seat >= 0 && seat === r.taker
+  const side = {}
+  const hidden = (count) => Array(count).fill(null)
+  const size = reserveSize(r.cfg, r.players.length)
+  if (size) side.dog = r.dog?.length && (own || r.cfg.showDog) ? r.dog : hidden(size)
+  if (r.setAside?.length)
+    side.discard = own || r.cfg.showDiscard ? r.setAside : hidden(r.setAside.length)
+  if (r.cfg.showTrick && r.lastTrick?.length) side.trick = r.lastTrick
+  if (r.cfg.showUsed && r.used?.length) side.used = r.used.slice(-12).reverse()
+  return side
 }
 export function callOptions(cfg, hand) {
   const suits = items(cfg.suits),
@@ -608,7 +633,21 @@ function preparation(r, p, m) {
     }
     r.log.push(p.name + (value === -1 ? ' passe.' : ' annonce ' + r.cfg.auction[value].name + '.'))
     r.offers++
-    if (r.cfg.trumpRanks && r.taker !== null) {
+    const trumpChosen = r.cfg.trumpRanks && r.taker !== null
+    if (!trumpChosen && r.offers < r.players.length && r.bid !== r.cfg.auction.length - 1) {
+      r.turn = (i + 1) % r.players.length
+      return
+    }
+    const flow = run(r, 'auctionEnd', r.taker === null ? p : r.players[r.taker], [])
+    if (r.phase !== 'playing') return
+    if (flow.redeal) {
+      const first = (i + 2) % r.players.length
+      distribute(r)
+      r.turn = first
+      r.log.push('Tous les joueurs ont passé. Nouvelle donne · ' + r.players[first].name + ' commence.')
+      return
+    }
+    if (trumpChosen) {
       const symbol = r.cfg.auction[r.bid].name
       const ranks = items(r.cfg.trumpRanks),
         values = parsePoints(r.cfg.trumpPoints)
@@ -621,10 +660,6 @@ function preparation(r, p, m) {
           }
       r.stage = 'play'
       r.turn = 0
-      return
-    }
-    if (r.offers < r.players.length && r.bid !== r.cfg.auction.length - 1) {
-      r.turn = (i + 1) % r.players.length
       return
     }
     if (r.taker === null) {
@@ -660,6 +695,7 @@ function preparation(r, p, m) {
       cards.reduce((s, c) => s + weight(c), 0) === valid.reduce((s, c) => s + weight(c), 0),
       'Écarte d’abord les cartes ordinaires, puis les atouts si nécessaire.',
     )
+    r.setAside = cards
     p.won.push(...cards)
     p.hand = p.hand.filter((c) => !m.ids.includes(c.id))
     r.turn = 0

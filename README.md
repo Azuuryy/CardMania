@@ -41,6 +41,14 @@ Glisser une carte dans la main pour la déplacer, y compris pendant le tour des 
 
 **Paramètres → Animations** propose Système, Complètes ou Réduites. Système suit la préférence de l’appareil. Si celle-ci réduit les mouvements, un message unique propose de les activer dans le jeu seulement.
 
+### Enchaîner les manches
+
+À la fin d’une manche, une feuille de score s’affiche sur la table avec le gagnant, le détail du décompte, les points de la manche et le total de chacun. L’hôte lance la **Manche suivante** : les totaux sont conservés et le joueur suivant commence. **Retour au salon** arrête la partie et remet les scores à zéro.
+
+Dans **Règles → Règles de table → Fin de partie**, choisir un score à atteindre. La partie s’arrête à la fin de la manche où un joueur ou une équipe l’atteint, avec un écran de victoire. Une égalité en tête se départage par une manche de plus. **Nouvelle partie** repart de zéro. À 0, les manches s’enchaînent sans limite. La Belote se joue en 1 000 points, les autres modèles sans limite.
+
+Le décompte suit le jeu. Au tarot, chaque adversaire paie ou reçoit la mise du contrat. À la belote, chaque équipe marque ses points, et un contrat chuté les donne tous en face. Les jeux à jetons comptent les jetons gagnés ou perdus, le Président les places, les autres jeux les victoires. Pendant la manche, **Preneur** et **Défense** s’affichent sous les noms. Un partenaire appelé reste secret jusqu’au décompte.
+
 ### Jouer en équipes
 
 Les formats font partie des règles. Dans **Règles → Autour de la table**, cocher ceux que le jeu autorise. Dans le salon, l’hôte choisit l’un d’eux sous le nom du jeu. Chaque place doit être occupée avant le lancement. Cliquer sur une place libre permet de s’y asseoir ou d’y ajouter un robot. L’hôte peut aussi cliquer sur un joueur pour le déplacer, l’échanger ou le retirer, ou mélanger les groupes. Les places restent fixes jusqu’au retour au salon.

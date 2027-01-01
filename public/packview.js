@@ -553,12 +553,16 @@ export function packview(cfg, ui) {
     pile: () => [
       'Défausse',
       field('flip', 'Retourner une première carte', 'toggle') +
-        field('replace', 'Une carte posée remplace la précédente', 'toggle'),
+        field('replace', 'Une carte posée remplace la précédente', 'toggle') +
+        field('showTrick', 'Montrer le dernier pli à tous', 'toggle') +
+        field('showUsed', 'Montrer les 12 dernières cartes défaussées à tous', 'toggle'),
     ],
     reserve: () => [
       'Réserve',
       line('Cartes mises de côté', 'reserve', 0, 30) +
-        '<p>Elles sont retirées avant la donne, comme le chien du Tarot.</p>',
+        '<p>Après une prise, le preneur peut revoir le chien et son écart. Sans prise, le chien reste caché.</p>' +
+        field('showDog', 'Montrer le chien à tous après la prise', 'toggle') +
+        field('showDiscard', 'Montrer aussi l’écart à tous', 'toggle'),
     ],
     tokens: () => [
       'Jetons',

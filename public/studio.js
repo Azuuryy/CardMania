@@ -1,4 +1,5 @@
 import { format, formats, available, possible, minimum, required, modeName } from './teams.js'
+import { unit } from './score.js'
 import { syncLinks, moveRule } from './arrange.js'
 import {
   palette,
@@ -60,8 +61,14 @@ const blankRule = (cfg, zone = 'play') => ({
       guard: [{ test: 'count', value: 1 }],
       play: [{ test: 'value', value: items(cfg.ranks)[0] || '' }],
       end: [{ test: 'left', value: 0 }],
+      auctionEnd: [{ test: 'noTaker' }],
     }[zone] || [],
-  then: { guard: [], play: [blankAction()], end: [{ op: 'win' }] }[zone] || [{ op: 'points', value: 1 }],
+  then: {
+    guard: [],
+    play: [blankAction()],
+    end: [{ op: 'win' }],
+    auctionEnd: [{ op: 'redeal' }],
+  }[zone] || [{ op: 'points', value: 1 }],
   off: false,
   any: false,
 })
@@ -76,6 +83,7 @@ export function studio(modal, initial, { id, base, model, ...host }) {
   const complete = (source) => ({
     teamFormat: format(source),
     shareHands: false,
+    winAt: 0,
     phases: [],
     opening: [],
     limit: 0,
@@ -543,6 +551,7 @@ export function studio(modal, initial, { id, base, model, ...host }) {
       ? view.panel(sel)[0]
       : {
           turns: () => 'Tours, passes et coupes',
+          finish: () => 'Fin de partie',
           hands: () => 'Mains des coéquipiers',
           announcement: () => 'Annonce obligatoire',
           table: () => 'Autour de la table',
@@ -559,6 +568,9 @@ export function studio(modal, initial, { id, base, model, ...host }) {
       ? view.panel(sel)[1]
       : {
           turns: () => toggle('turns', 'Jouer chacun son tour') + turnsEditor(),
+          finish: () =>
+            num('winAt', unit(cfg) + ' à atteindre', 100000) +
+            '<p>À 0, les manches s’enchaînent sans limite. Sinon, la partie s’arrête à la fin de la manche où un joueur ou une équipe atteint ce score. En cas d’égalité en tête, une manche de plus départage.</p>',
           hands: () =>
             toggle('shareHands', 'Voir les cartes de ses coéquipiers') +
             '<p>Les mains jouées à l’aveugle restent cachées. Les scores d’une équipe s’additionnent.</p>',
@@ -1035,6 +1047,7 @@ export function studio(modal, initial, { id, base, model, ...host }) {
         return close()
       case 'turns':
       case 'hands':
+      case 'finish':
       case 'announcement':
         return open({ type: cmd })
       case 'callOn':

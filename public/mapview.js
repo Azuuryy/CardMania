@@ -5,6 +5,7 @@ import { items, allSuits, passes } from './rules.js'
 import { glyph, effectIcon } from './desk.js'
 import { canStack, universal } from './policy.js'
 import { available } from './teams.js'
+import { objective } from './score.js'
 import { face } from './scene/faces.js'
 import { zones, zoneOf, orderOf, cardOf, sentence, links, moveText, stepText } from './rulemap.js'
 
@@ -249,6 +250,9 @@ function tableRules(cfg, sel, teams) {
           : 'Désactivée',
       ),
     )
+  options.push(
+    tile('finish', 'Fin de partie', cfg.winAt ? 'Premier à ' + objective(cfg) : 'Sans limite'),
+  )
   return zone(
     'Règles de table',
     '',

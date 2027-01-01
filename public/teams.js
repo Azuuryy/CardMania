@@ -90,6 +90,11 @@ export function winners(r, players) {
   if (!required(r.cfg)) return players
   return r.players.filter((p) => players.some((q) => q.team === p.team))
 }
+// The winners by name for the players, by seat for the score sheet.
+export function crown(r, players) {
+  r.champs = players.map((p) => r.players.indexOf(p))
+  r.winner = players.map((p) => p.name).join(' et ')
+}
 export function totals(r, score) {
   const totals = new Map()
   const key = (p) => p.team ?? p

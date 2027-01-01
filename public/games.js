@@ -29,6 +29,7 @@ const base = {
   points: '',
   goals: '',
   baseScore: 0,
+  winAt: 0,
   exchange: 0,
   ranks: '3 4 5 6 7 8 9 10 V D R A 2',
   suits: '♠ ♥ ♣ ♦',
@@ -231,6 +232,8 @@ export const presets = {
   tarot: {
     ...base,
     title: 'Tarot',
+    showDog: false,
+    showTrick: true,
     min: 3,
     max: 5,
     ranks: '1 2 3 4 5 6 7 8 9 10 V C D R',
@@ -257,7 +260,7 @@ export const presets = {
     goals: '56 51 41 36',
     baseScore: 25,
     notes:
-      'Enchéris ou passe. À cinq, appelle un partenaire. Selon le contrat, prends le chien puis écarte autant de cartes. Fournis la couleur, sinon coupe et surcoupe si possible. Les plis et le contrat sont décomptés sans primes.',
+      'Enchéris ou passe. Si tout le monde passe, on redistribue. À cinq, appelle un partenaire. Selon le contrat, prends le chien puis écarte autant de cartes. Fournis la couleur, sinon coupe et surcoupe si possible. Les plis et le contrat sont décomptés sans primes.',
     rules: [
       guard('Une seule carte par tour', [['count', 1]]),
       guard('Fournir la couleur demandée', [['follow']]),
@@ -265,6 +268,7 @@ export const presets = {
       guard('Monter à l’atout si possible', [['over']]),
       after('Attribuer le pli le plus fort', [['full']], [['trick']]),
       after('Compter le contrat', [['empty']], [['score']]),
+      rule('Redistribuer si tout le monde passe', 'auctionEnd', [['noTaker']], [['redeal']]),
     ],
   },
   prisme: {
@@ -313,6 +317,7 @@ export const presets = {
   belote: {
     ...base,
     title: 'Belote',
+    winAt: 1000,
     teamFormat: '2v2',
     min: 4,
     max: 4,

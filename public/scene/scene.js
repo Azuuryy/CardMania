@@ -7,10 +7,11 @@ import { cardFaces } from '../engine.js'
 import { esc, appended } from '../html.js'
 import { layout, slot, seat, place, trick, inspectionFan, mateSlot } from './layout.js'
 import { attach, detach, sprites, sprite, drop as discard, motion, hooks, ring } from './motion.js'
-import { front, back, describe, titleOf } from './faces.js'
+import { front, back, describe, titleOf, face } from './faces.js'
 import * as center from './center.js'
+import { camp } from '../score.js'
 import { bind } from './input.js'
-import { cardSound, actionSound, callSound, puff, thud, shout, shake } from './effects.js'
+import { cardSound, actionSound, callSound, winSound, puff, thud, shout, shake } from './effects.js'
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 const random = (id) => {
@@ -36,10 +37,13 @@ const markup = `
     <div class="chair self"></div>
   </div>
   <div class="table-info"><h3 role="status"></h3><span></span></div>
+  <section class="sheet" aria-label="Fin de manche" hidden></section>
+  <aside class="side-piles" id="side-piles" aria-label="Cartes de côté" hidden></aside>
   <div class="dock">
     <div class="calls" role="group" aria-label="Annonces"></div>
     <div class="moves"></div>
     <div class="order-bar" role="group" aria-label="Trier ma main"></div>
+    <button type="button" class="pile-toggle" aria-controls="side-piles" aria-expanded="false" hidden></button>
   </div>`
 
 // Mounts the table once. Each state then moves the existing cards instead of drawing a new page.
@@ -111,7 +115,7 @@ export function mount(root, { act, select, sort, toast }) {
       players: view.players.length + Number(view.me < 0),
       me: view.me,
       stock: m.stock,
-      tray: m.rows.length > 0 || !!m.result,
+      tray: !m.finished && m.rows.length > 0,
       empty: !view.pile.length && !m.covered,
       slots: m.slots,
       mates: Object.fromEntries(openHands(view).map(([i, cards]) => [i, cards.length])),
@@ -153,10 +157,11 @@ export function mount(root, { act, select, sort, toast }) {
               : ''
     const badges = [
       p.team != null ? label(p.team) : '',
+      camp(view, i),
       place,
       p.tricks ? p.tricks + ' pli' + (p.tricks > 1 ? 's' : '') : '',
       view.cfg.tokens || p.tokens ? p.tokens + ' jetons' : '',
-      p.points ? p.points + ' pts' : '',
+      p.points && !state.m.finished ? p.points + ' pts' : '',
     ]
       .filter(Boolean)
       .join(' · ')
@@ -182,7 +187,8 @@ export function mount(root, { act, select, sort, toast }) {
   }
   function drawChairs() {
     const { view, L, m } = state
-    if (chairs.length !== view.players.length) {
+    // Between two rounds the seats turn, so mine may have another number.
+    if (chairs.length !== view.players.length || (view.me >= 0 && chairs[view.me] !== self)) {
       el.chairs.replaceChildren()
       chairs = view.players.map((_, i) => {
         if (i === view.me) return self
@@ -198,7 +204,8 @@ export function mount(root, { act, select, sort, toast }) {
       node.className = `chair${i === view.me ? ' self' : ''}${at.compact ? ' compact' : ''}${at.side ? ' ' + at.side : ''}${active ? ' playing' : ''}${p.online ? '' : ' away'}`
       node.classList.toggle('showing', view.inspection?.owner === i)
       node.dataset.seat = i
-      node.dataset.group = p.team ?? ''
+      const side = camp(view, i)
+      node.dataset.group = p.team ?? (side ? (side === 'Défense' ? 3 : 2) : '')
       if (active) node.setAttribute('aria-current', 'true')
       else node.removeAttribute('aria-current')
       if (i !== view.me) {
@@ -290,6 +297,45 @@ export function mount(root, { act, select, sort, toast }) {
   }
 
   /* Interface around the cards */
+  const sheet = $('.sheet')
+  const piles = $('.side-piles')
+  const toggle = $('.pile-toggle')
+  const captions = { dog: 'Chien', discard: 'Écart', trick: 'Dernier pli', used: 'Défausse' }
+  function showPiles(open) {
+    piles.hidden = !open
+    toggle.setAttribute('aria-expanded', String(open))
+  }
+  toggle.onclick = () => showPiles(piles.hidden)
+  function closePiles(e) {
+    if (e.key === 'Escape' && !piles.hidden) {
+      showPiles(false)
+      toggle.focus({ preventScroll: true })
+      e.stopPropagation()
+    }
+  }
+  root.addEventListener('keydown', closePiles, true)
+  function drawPiles(view) {
+    const groups = Object.entries(view.side ?? {})
+    const choosing = view.stage === 'discard' && view.me === view.taker
+    if (choosing) groups.push(['discard', view.hand.filter((card) => state.selected.includes(card.id))])
+    const first = toggle.hidden
+    toggle.hidden = !groups.length
+    if (groups.length && !toggle.parentNode) el.dock.append(toggle)
+    if (!groups.length) toggle.remove()
+    if (!groups.length) {
+      showPiles(false)
+      put(piles, '')
+      return
+    }
+    const names = groups.map(([key]) => captions[key]).join(' · ')
+    toggle.setAttribute('aria-label', names)
+    put(toggle, glyph('eye') + (groups.length === 1 ? captions[groups[0][0]] : 'De côté'))
+    put(piles, groups.map(([key, cards]) =>
+      `<section data-group="${key}"><strong>${captions[key]} · ${cards.length}${choosing && key === 'discard' ? '/' + view.discard : ''}</strong>
+        <div>${cards.map((c) => c ? face(c, view.cfg) : '<span class="card-face" role="img" aria-label="Carte cachée">' + back + '</span>').join('')}</div></section>`,
+    ).join(''))
+    if (first) showPiles(root.clientWidth >= 1200 && root.clientHeight >= 640)
+  }
   function drawDock() {
     const { m, selected, view } = state
     const s = center.status(m)
@@ -415,6 +461,10 @@ export function mount(root, { act, select, sort, toast }) {
     const rows = center.tray(m)
     put(el.tray, rows)
     el.tray.hidden = !rows
+    put(sheet, center.sheet(m))
+    sheet.hidden = !m.finished
+    sheet.classList.toggle('late', !!m.trick)
+    sheet.classList.toggle('final', !!view.final)
     el.stock.hidden = !m.stock
     el.stock.dataset.action = m.drawOp ? 'move-' + m.drawOp.id + '-0' : 'shoe'
     el.stock.disabled = !(m.drawOp ? m.drawOp.allowed : m.drawable)
@@ -702,6 +752,9 @@ export function mount(root, { act, select, sort, toast }) {
     if (!ids.has(state.hover)) state.hover = null
     const m = (state.m = center.read(view, state.selected))
     allowed = center.playableCards(m)
+    drawPiles(view)
+    // On a small screen the open piles would hide the scores.
+    if (m.finished && before && before.phase !== view.phase && root.clientWidth < 1200) showPiles(false)
     drawDock()
     const could = callable
     callable = !!el.calls.querySelector('.arm-call')
@@ -897,17 +950,15 @@ export function mount(root, { act, select, sort, toast }) {
     puff(el.fx, L.px, L.cy, colour, 14, L.cw * 1.7)
   }
   const calloutY = () => {
-    const { L, m } = state
-    return m.finished
-      ? Math.max(60, L.cy - (L.ch * L.scale) / 2 - 12)
-      : L.felt.y + L.felt.h - (L.flat ? 40 : 54)
+    const { L } = state
+    return L.felt.y + L.felt.h - (L.flat ? 40 : 54)
   }
   function speak(before, fresh) {
     const { m, view, L } = state,
       s = center.status(m)
     const mine = m.mine || m.cutting
     const arrived = !before || fresh || before.turn !== view.turn || before.phase !== view.phase
-    const text = mine || m.finished ? s.text : ''
+    const text = mine ? s.text : ''
     if (text !== said || (s.usual && arrived)) {
       callout?.remove()
       callout = null
@@ -915,7 +966,7 @@ export function mount(root, { act, select, sort, toast }) {
       if (text && (!s.usual || arrived))
         callout = shout(el.fx, text, calloutY(), {
           kind: 'callout ' + s.tone,
-          ms: m.finished ? 0 : 1300 + text.length * 22,
+          ms: 1300 + text.length * 22,
         })
     }
     said = text
@@ -929,8 +980,21 @@ export function mount(root, { act, select, sort, toast }) {
         ms: 2300,
       })
     }
+    if (before && before.phase !== view.phase && view.final) later(celebrate, m.trick ? 1600 : 650)
     if (before && view.verdict && view.verdict !== before.verdict)
       shout(el.fx, view.verdict, L.cy, { ms: 2100 })
+  }
+  function celebrate() {
+    if (!state.view?.final) return
+    winSound()
+    const box = sheet.firstElementChild.getBoundingClientRect(),
+      at = root.getBoundingClientRect()
+    for (const [i, colour] of ['#ffda47', '#ff6b5f', '#6ee6be', '#58a6ff', '#c1a0ff'].entries())
+      later(
+        () =>
+          puff(el.fx, box.x - at.x + (box.width * i) / 4, box.y - at.y + (i % 2) * 30, colour, 12, 120),
+        i * 130,
+      )
   }
   function announce(view) {
     const { L } = state
@@ -1005,6 +1069,7 @@ export function mount(root, { act, select, sort, toast }) {
       root.classList.remove('my-turn')
       clearTimeout(gathering?.timer)
       clearTimeout(waiting?.timer)
+      root.removeEventListener('keydown', closePiles, true)
       observer.disconnect()
       unbind()
       detach()

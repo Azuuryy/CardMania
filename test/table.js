@@ -818,14 +818,167 @@ async function callouts() {
   assert.ok(Math.hypot(note.x + note.width / 2 - seat.x, note.y - seat.y) < 220)
   await plate()
   await quiet()
-  // The result stays until the next round.
+  // The result belongs to the score sheet and stays until the next round.
   await p.evaluate(() => window.show({ phase: 'finished', winner: 'Mochi' }))
-  await says('Mochi remporte la manche !')
-  await p.waitForTimeout(2600)
-  await says('Mochi remporte la manche !')
-  await p.screenshot({ path: '.test-output/fin-1280.png' })
+  await p.locator('.sheet h3', { hasText: 'Mochi remporte la manche !' }).waitFor()
+  assert.equal(await p.locator('.impact').count(), 0)
   await p.evaluate(() => window.show({ turn: 1 }))
-  await quiet()
+  assert.equal(await p.locator('.sheet').isVisible(), false)
+}
+
+// Who plays against whom during the round, then what it was worth and how to go on.
+async function scores() {
+  const p = await open(1280, 800, {}, '/?proto=club')
+  await p.locator('#play').waitFor({ state: 'attached' })
+  await p.evaluate(async () => {
+    const { mount } = await import('/scene/scene.js')
+    const { sandbox } = await import('/table.js')
+    const { presets } = await import('/games.js')
+    const old = document.querySelector('#play'),
+      root = old.cloneNode(false)
+    root.className = 'scene'
+    old.replaceWith(root)
+    const scene = mount(root, { act() {}, select() {}, sort() {}, toast() {} })
+    window.load = (key, extra) => {
+      window.game = sandbox({ ...presets[key], ...extra }, key)
+      window.show({}, true)
+    }
+    window.show = (extra = {}, fresh = false) => {
+      const v = { ...window.game.view(), ...extra }
+      scene.update(v, { order: v.hand.map((c) => c.id), fresh })
+      return v
+    }
+    window.until = (ok) => {
+      for (let i = 0; i < 4000 && !ok(window.game.r); i++) window.game.robot()
+      const { phase, taker, players, round } = window.show()
+      return {
+        phase,
+        taker,
+        round,
+        names: players.map((q) => q.name),
+        totals: players.map((q) => q.total),
+      }
+    }
+    window.again = () => {
+      window.game.restart()
+      window.show({}, true)
+    }
+  })
+  const camps = () => p.locator('.chair .guest small').allInnerTexts()
+  const shape = async (at) => {
+    const box = await p.locator('.sheet > div').boundingBox()
+    const { width, height } = p.viewportSize()
+    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0, at + ' : feuille hors écran')
+    for (const other of ['.dock button', ...(height < 620 ? [] : ['.home-seat .portrait'])]) {
+      const o = await p.locator(other).first().boundingBox()
+      const apart =
+        box.y + box.height <= o.y + 1 || o.x + o.width <= box.x + 1 || box.x + box.width <= o.x + 1
+      assert.ok(apart, at + ' : la feuille couvre ' + other)
+    }
+    assert.ok(box.y + box.height <= height)
+    assert.ok(
+      await p.locator('.sheet > div').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      at + ' : feuille trop large',
+    )
+    // Only revealed hands may need scrolling.
+    if (!at.startsWith('poker'))
+      assert.ok(
+        await p.locator('.sheet > div').evaluate((el) => el.scrollHeight <= el.clientHeight + 1),
+        at + ' : scores cachés',
+      )
+    assert.ok(
+      await p
+        .locator('.self .guest small')
+        .evaluateAll((l) => l.every((el) => el.scrollWidth <= el.clientWidth + 1)),
+      at + ' : rôle coupé',
+    )
+  }
+  await p.evaluate(() => window.load('tarot'))
+  const { taker, names } = await p.evaluate(() =>
+    window.until((r) => r.taker !== null && r.stage === 'play'),
+  )
+  const roles = await camps()
+  assert.equal(roles.filter((t) => t.includes('Preneur')).length, 1)
+  assert.equal(roles.filter((t) => t.includes('Défense')).length, names.length - 1)
+  const fact = await p.locator('.table-info > span').innerText()
+  assert.ok(fact.startsWith('Petite ×1'), fact)
+  assert.ok(fact.includes(taker ? names[taker] : 'toi'), fact)
+  await p.screenshot({ path: '.test-output/camps-1280.png' })
+  const first = await p.evaluate(() => window.until((r) => r.phase === 'finished'))
+  const sheet = p.locator('.sheet')
+  await sheet.waitFor()
+  assert.match(await sheet.innerText(), /Manche 1/)
+  assert.match(await sheet.locator('h3').innerText(), /^Contrat (réussi|chuté) · /)
+  assert.match(await sheet.locator('.count').innerText(), /points sur \d+ .*par adversaire/s)
+  assert.equal(await sheet.locator('tbody tr').count(), names.length)
+  assert.equal(await p.locator('.table-info > span').innerText(), '')
+  assert.equal(await p.locator('[data-action=start]').innerText(), 'Manche suivante')
+  await p.evaluate(() => window.again())
+  assert.equal(await sheet.isVisible(), false)
+  const second = await p.evaluate(() => window.until((r) => r.phase === 'finished'))
+  assert.match(await sheet.innerText(), /Manche 2/)
+  const shown = await sheet
+    .locator('tbody tr')
+    .evaluateAll((rows) =>
+      rows.map((tr) =>
+        Number(tr.lastElementChild.textContent.replace('−', '-').replace(/[+ ]/g, '').replace(',', '.')),
+      ),
+    )
+  assert.deepEqual(
+    shown,
+    [...second.totals].sort((a, b) => b - a),
+  )
+  assert.equal(first.round + 1, second.round)
+  // Reaching the chosen score ends the game, the next deal starts another one.
+  await p.evaluate(() => {
+    window.load('prisme', { winAt: 2 })
+    window.until((r) => r.phase === 'finished')
+  })
+  assert.match(await sheet.locator('.round').innerText(), /Manche 1 · Partie en 2 victoires/)
+  const last = await p.evaluate(() => {
+    for (;;) {
+      window.again()
+      const now = window.until((r) => r.phase === 'finished')
+      if (Math.max(...now.totals) === 2) return now
+    }
+  })
+  const champion = last.names[last.totals.indexOf(2)]
+  assert.equal(await sheet.locator('h3').innerText(), champion + ' gagne la partie !')
+  assert.match(
+    await sheet.locator('.round').innerText(),
+    /Partie terminée en \d manches · objectif 2 victoires/,
+  )
+  assert.equal(await p.locator('[data-action=start]').innerText(), 'Nouvelle partie')
+  await p.waitForTimeout(700)
+  await p.screenshot({ path: '.test-output/victoire-1280.png' })
+  await p.evaluate(() => window.again())
+  const anew = await p.evaluate(() => window.until((r) => r.phase === 'finished'))
+  assert.equal(anew.round, 1)
+  // A guest waits for the host, without losing the sheet.
+  await p.evaluate(() => {
+    const v = window.game.view()
+    window.show({ code: 'ABCDEF', players: v.players.map((q, i) => ({ ...q, host: i === 1 })) })
+  })
+  assert.match(await p.locator('.moves').innerText(), new RegExp(names[1] + ' lance la suite'))
+  assert.equal(await p.locator('[data-action=start]').count(), 0)
+  for (const key of ['tarot', 'belote', 'poker', 'prisme']) {
+    await p.setViewportSize({ width: 1280, height: 800 })
+    await p.evaluate((k) => window.load(k, { winAt: 1 }), key)
+    await p.evaluate(() => window.until((r) => r.phase === 'finished'))
+    if (key === 'belote') assert.equal(await sheet.locator('tbody tr').count(), 2)
+    for (const [width, height] of [
+      [1280, 800],
+      [768, 1024],
+      [390, 844],
+      [320, 568],
+      [844, 390],
+    ]) {
+      await p.setViewportSize({ width, height })
+      await p.waitForTimeout(width === 1280 ? 2100 : 200)
+      await p.screenshot({ path: `.test-output/score-${width}-${key}.png` })
+      await shape(key + ' en ' + width)
+    }
+  }
 }
 
 async function crowded() {
@@ -928,7 +1081,7 @@ async function soundscape() {
     const note = OscillatorNode.prototype.start
     AudioBufferSourceNode.prototype.start = function (...args) {
       if (this.buffer.duration > 10) window.song = this
-      window.heard.push(this.loop ? 'loop' : args[1] ?? 'song')
+      window.heard.push(this.loop ? 'loop' : (args[1] ?? 'song'))
       return sample.apply(this, args)
     }
     AudioBufferSourceNode.prototype.stop = function (...args) {
@@ -1036,6 +1189,7 @@ const jobs = {
   teammates,
   announcement,
   callouts,
+  scores,
 }
 for (const key of Object.keys(presets)) jobs[key] = () => game(key)
 const queue = Object.entries(jobs).filter(([name]) => !only || only.split(',').includes(name))

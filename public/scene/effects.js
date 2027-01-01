@@ -161,6 +161,11 @@ export function callSound() {
   tone(988, 988, 0.13, 0.085, 0.2, 'triangle')
   tone(1480, 1480, 0.3, 0.085, 0.31, 'triangle')
 }
+// Somebody wins the whole game: a short rising fanfare.
+export function winSound() {
+  for (const [i, note] of [523, 659, 784, 1047].entries())
+    tone(note, note, i === 3 ? 0.6 : 0.17, 0.085, i * 0.13, 'triangle')
+}
 // Cues describe the operation that actually fired, independent of the game's card names.
 export function actionSound(ops) {
   if (!canPlay()) return
@@ -217,10 +222,8 @@ export function shout(fx, text, y, { x, kind = '', ms = 1250 } = {}) {
   e.style.top = y + 'px'
   if (x != null) e.style.left = x + 'px'
   fx.append(e)
-  if (ms) {
-    e.style.animationDuration = ms + 'ms'
-    setTimeout(() => e.remove(), ms)
-  }
+  e.style.animationDuration = ms + 'ms'
+  setTimeout(() => e.remove(), ms)
   return e
 }
 export function shake(el) {

@@ -48,6 +48,7 @@ export function workshop(cfg, field, { toast, removed }) {
   function palette(setup) {
     const list = Object.entries(library).filter(
       ([id, meta]) =>
+        id !== 'redeal' &&
         id !== 'matchNext' &&
         id !== 'stackDraw' &&
         (!setup || (!meta.input && !['again', 'skip', 'choose', 'rank', 'forfeit'].includes(id))),

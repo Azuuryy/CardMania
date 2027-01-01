@@ -15,6 +15,7 @@ export const events = {
   draw: 'Après une pioche',
   pass: 'Après une passe',
   deal: 'Après la distribution',
+  auctionEnd: 'Fin des enchères',
   collect: 'Après un ramassage',
   bet: 'Après une mise',
   manual: 'Après une commande personnalisée',
@@ -49,6 +50,7 @@ export const tests = {
   tokens: ['Jetons au minimum', 'n'],
   pot: ['Pot au minimum', 'n'],
   lead: ['Je suis le preneur'],
+  noTaker: ['Aucun preneur'],
   clockwise: ['Sens horaire'],
   stock: ['Pioche vide'],
 }
@@ -74,6 +76,7 @@ export const actions = {
   score: ['Décompter les scores'],
   teams: ['Compter par équipes · bonus dernier pli', 'amount'],
   end: ['Terminer la manche'],
+  redeal: ['Redistribuer les cartes'],
 }
 registerEffects(actions)
 for (const [op, meta] of Object.entries(library)) {
@@ -99,8 +102,10 @@ const requiresCard = new Set([
   'teamOver',
 ])
 export const testAllowed = (on, test) =>
-  test === 'repeatRank' ? on === 'play' : !requiresCard.has(test) || ['guard', 'play'].includes(on)
+  test === 'noTaker' ? on === 'auctionEnd' : test === 'repeatRank' ? on === 'play' : !requiresCard.has(test) || ['guard', 'play'].includes(on)
 export function actionAllowed(on, op) {
+  if (on === 'auctionEnd') return ['redeal', 'end', 'points', 'tokens', 'selfDraw', 'nextDraw'].includes(op)
+  if (op === 'redeal') return false
   if (op === 'forfeit') return on !== 'deal'
   if (op === 'choose' || op === 'matchNext' || op === 'stackDraw') return on === 'play'
   if (['skip', 'again', 'rank'].includes(op)) return ['play', 'pass', 'draw'].includes(on)
@@ -280,6 +285,8 @@ export function matches(rule, state, p, cards = [], previous) {
           return p.tokens >= v
         case 'pot':
           return state.pot >= v
+        case 'noTaker':
+          return state.taker === null
         case 'lead':
           return state.taker === (state.me ?? players.indexOf(p))
         case 'clockwise':
@@ -437,6 +444,12 @@ export function validate(cfg) {
   )
   for (const k of ['turns', 'replace', 'draw', 'recycle', 'flip', 'collect', 'colors'])
     check(typeof cfg[k] === 'boolean')
+  check(
+    cfg.winAt === undefined || int(cfg.winAt, 0, 100000),
+    'Choisis un score à atteindre entre 0 et 100 000.',
+  )
+  for (const k of ['showDog', 'showDiscard', 'showTrick', 'showUsed'])
+    check(cfg[k] === undefined || typeof cfg[k] === 'boolean', 'Visibilité des cartes invalide.')
   check(typeof cfg.pass === 'string' && Object.hasOwn(passes, cfg.pass), 'Choix de passe invalide.')
   check(
     cfg.interrupt === undefined ||
@@ -601,6 +614,11 @@ export function validate(cfg) {
             check(
               cfg.turns && cfg.replace && !cfg.phases?.length,
               msg + 'la valeur imposée exige une défausse remplacée à chaque tour, sans phases.',
+            )
+          if (part.op === 'redeal' && !r.off)
+            check(
+              r.when.some((c) => c.test === 'noTaker' && !c.not) && (!r.any || r.when.length === 1),
+              msg + 'la redistribution exige la condition « Aucun preneur ».',
             )
           check(actionAllowed(r.on, part.op), msg + 'action incompatible avec cet événement.')
         }

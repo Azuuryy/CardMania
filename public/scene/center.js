@@ -14,16 +14,27 @@ import {
 import { current, inputOf, normal, uses } from '../library.js'
 import { commands, total } from '../formats.js'
 import { paintAt, ink } from '../policy.js'
-import { icon } from '../art.js'
+import { avatar, icon } from '../art.js'
 import { glyph, sprite } from '../desk.js'
 import { esc, btn } from '../html.js'
+import { label, required } from '../teams.js'
+import { camp, objective, standings, unit } from '../score.js'
 import { mini, rulesOf } from './faces.js'
 
-const long = 55
-export const outcome = (r) =>
-  r.winner
+const join = (r, seats) => seats.map((i) => r.players[i].name).join(' et ')
+export function outcome(r) {
+  const { account, champs, players, cfg } = r
+  if (r.final)
+    return (required(cfg) ? label(players[r.final[0]].team) : join(r, r.final)) + ' gagne la partie !'
+  if (account?.seats)
+    return 'Contrat ' + (account.made ? 'réussi' : 'chuté') + ' · ' + join(r, account.seats)
+  const team = required(cfg) && champs?.length ? players[champs[0]].team : null
+  if (team != null && champs.every((i) => players[i].team === team))
+    return label(team) + ' remporte la manche !'
+  return r.winner
     ? r.winner + (r.winner.includes(' et ') ? ' remportent' : ' remporte') + ' la manche !'
     : 'Manche terminée'
+}
 
 export function read(r, selected) {
   const { cfg, hand, players, me, turn, stage, phase, board: b, pile, stock } = r
@@ -84,7 +95,6 @@ export function read(r, selected) {
     covered: b?.count || 0,
     picking: mine && stage === 'color',
     rows,
-    result: finished && r.result?.length > long ? r.result : '',
   }
 }
 
@@ -200,22 +210,23 @@ export function news(m) {
 }
 // Lasting facts of the round, written on the felt.
 export function details(m) {
-  const { r, cfg, finished } = m,
+  const { r, cfg } = m,
     { players, me, taker } = r
+  // Once it is over, the score sheet says it all.
+  if (m.finished) return ''
+  const offer = r.bid >= 0 && taker !== null && cfg.auction[r.bid]
+  const who = offer && (taker === me ? 'toi' : esc(players[taker].name))
   return [
-    !finished && esc(boardInfo(r)),
-    !finished && r.matchOnly && !m.mine ? 'Valeur imposée · ' + esc(r.pile.at(-1).value) : '',
-    me >= 0 && cfg.trumpRanks && !finished
-      ? 'Avec ' + esc(players.find((p, j) => j !== me && p.team === players[me].team)?.name)
-      : '',
-    r.bid >= 0 && taker !== null ? esc(players[taker].name) + ' · ' + esc(cfg.auction[r.bid].name) : '',
+    offer &&
+      `<b class="contract">${cfg.trumpRanks ? 'Atout ' + esc(offer.name) : esc(offer.name) + ' ×' + offer.factor}</b> ${r.stage === 'bid' ? 'proposé ' : ''}par ${who}`,
+    esc(boardInfo(r)),
+    r.matchOnly && !m.mine ? 'Valeur imposée · ' + esc(r.pile.at(-1).value) : '',
     r.call ? 'Appel ' + esc(r.call.value + r.call.symbol) : '',
     r.color
       ? cfg.colors
         ? `<span class="active-tone" style="--tone:${paintAt(cfg, Math.max(0, items(cfg.suits).indexOf(r.color)))}">Couleur · ${esc(r.color)}</span>`
         : 'Famille ' + esc(r.color)
       : '',
-    m.result ? '' : esc(r.result || ''),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -264,8 +275,19 @@ export function buttons(m, selected) {
     )
   if (finished)
     return (
-      (r.code ? btn('back', 'Retour au salon', 'main', 'title="Ramener tout le monde au salon"') : '') +
-      (players[me].host ? btn('start', 'Rejouer', r.code ? '' : 'main') : '')
+      (players[me].host
+        ? btn('start', icon('play') + (r.final ? 'Nouvelle partie' : 'Manche suivante'), 'main')
+        : '<p class="wait">' +
+          esc(players.find((p) => p.host)?.name ?? 'L’hôte') +
+          ' lance la suite</p>') +
+      (r.code
+        ? btn(
+            'back',
+            'Retour au salon',
+            '',
+            'title="Ramener tout le monde au salon et remettre les scores à zéro"',
+          )
+        : '')
     )
   const valid = choosing ? selected.length === discard : m.cards.length && !m.reason
   const out = []
@@ -356,7 +378,7 @@ export function sorting(m, mode) {
 export function felt(m, shown) {
   const { r, cfg } = m,
     b = r.board
-  if (m.finished && !shown) return ''
+  if (m.finished) return ''
   const out = []
   if (m.covered)
     out.push(
@@ -381,21 +403,61 @@ export function felt(m, shown) {
     out.push('<span class="heap-count">' + r.pile.length + ' cartes</span>')
   return out.join('')
 }
-export function tray(m) {
-  if (!m.rows.length && !m.result) return ''
-  return (
-    (m.result ? '<p>' + esc(m.result) + '</p>' : '') +
-    m.rows
-      .map(
-        ([who, cards]) =>
-          '<div class="group"><strong>' +
-          esc(who) +
-          '</strong><span>' +
-          cards.map((c) => mini(c, m.cfg)).join('') +
-          '</span></div>',
-      )
-      .join('')
-  )
+const groups = (m) =>
+  m.rows
+    .map(
+      ([who, cards]) =>
+        '<div class="group"><strong>' +
+        esc(who) +
+        '</strong><span>' +
+        cards.map((c) => mini(c, m.cfg)).join('') +
+        '</span></div>',
+    )
+    .join('')
+export const tray = (m) => (m.finished ? '' : groups(m))
+
+// Some games count half points.
+const decimal = (n) => String(Math.round(n * 10) / 10).replace('.', ',')
+const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + decimal(Math.abs(n))
+// How the score of the round was reached, in the words of the game.
+function count(r) {
+  const { account, cfg, taker } = r
+  const deal = account && cfg.auction[r.bid]
+  if (account?.seats) {
+    const { points, goal, keys, stake } = account
+    const sum = cfg.baseScore + ' de base ' + '+ ' + decimal(Math.abs(points - goal)) + ' d’écart'
+    return [
+      `<b class="contract">${esc(deal.name)} ×${deal.factor}</b> ${decimal(points)} points sur ${goal} à faire, avec ${keys} ${keys > 1 ? 'cartes clés' : 'carte clé'}`,
+      `(${sum}) × ${deal.factor} = <b>${decimal(stake)} par adversaire</b>`,
+    ]
+  }
+  if (account?.totals && deal)
+    return [
+      `<b class="contract">${cfg.trumpRanks ? 'Atout ' : ''}${esc(deal.name)}</b> ${esc(r.players[taker].name)} · contrat ${account.made ? 'réussi' : 'chuté'}`,
+      esc(account.totals.map((n, t) => label(t) + ' ' + decimal(n)).join(' · ')) +
+        (account.made ? '' : ' · tous les points vont en face'),
+    ]
+  return r.result ? [esc(r.result)] : []
+}
+export function sheet(m) {
+  if (!m.finished) return ''
+  const { r, cfg } = m,
+    rows = standings(r),
+    lines = count(r),
+    name = unit(cfg),
+    goal = objective(cfg),
+    n = r.round || 1
+  const stage = r.final
+    ? `Partie terminée en ${n} manche${n > 1 ? 's' : ''} · objectif ${goal}`
+    : `Manche ${n}${goal ? ' · Partie en ' + goal : ''}`
+  const ahead = rows.some((row) => row.total < rows[0].total)
+  const line = ({ title, seats, gain, total, team }) => {
+    const side = team == null ? camp(r, seats[0]) : join(r, seats)
+    const won = seats.some((i) => r.champs?.includes(i))
+    return `<tr class="${seats.includes(r.me) ? 'mine' : ''}" data-group="${team ?? ''}"><th scope="row"><div><span class="faces">${seats.map((i) => avatar(r.players[i].avatar)).join('')}</span><span class="who"><strong>${esc(title)}</strong>${side ? '<small>' + esc(side) + '</small>' : ''}</span>${won ? '<span class="won" role="img" aria-label="Gagne la manche">' + glyph('star') + '</span>' : ''}</div></th><td class="${gain > 0 ? 'plus' : gain < 0 ? 'minus' : ''}">${signed(gain)}</td><td>${ahead && total === rows[0].total ? '<span class="first" role="img" aria-label="En tête">' + glyph('crown') + '</span>' : ''}${total < 0 ? signed(total) : decimal(total)}</td></tr>`
+  }
+  return `<div>${r.final ? '<span class="cup">' + glyph('trophy') + '</span>' : ''}<p class="round">${stage}</p><h3>${esc(outcome(r))}</h3>${lines.length ? '<div class="count">' + lines.map((t) => '<p>' + t + '</p>').join('') + '</div>' : ''}
+    <table><thead><tr><th scope="col">${name}</th><th scope="col">Manche</th><th scope="col">Total</th></tr></thead><tbody>${rows.map(line).join('')}</tbody></table>${m.rows.length ? '<div class="shown">' + groups(m) + '</div>' : ''}</div>`
 }
 // Slices sit where the joker prints its colours, so the wheel reads as the card opening up.
 export function wheel(cfg) {

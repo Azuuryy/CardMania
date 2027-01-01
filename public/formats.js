@@ -7,9 +7,9 @@ const requireMove = (ok, msg = 'Action indisponible.') => {
 }
 const label = (c) => c.value + c.symbol
 const names = (players) => players.map((p) => p.name).join(' et ')
-import { winners, leaders as best, totals } from './teams.js'
+import { winners, crown, leaders as best, totals } from './teams.js'
 function end(r, players, result) {
-  r.winner = names(winners(r, players))
+  crown(r, winners(r, players))
   r.result = result
   r.phase = 'finished'
   r.log.push(result)
@@ -718,6 +718,9 @@ const stateKeys = [
   'reserve',
   'pile',
   'used',
+  'dog',
+  'setAside',
+  'lastTrick',
   'pot',
   'turn',
   'phase',
@@ -738,6 +741,9 @@ const stateKeys = [
   'reactionId',
   'lead',
   'winner',
+  'champs',
+  'account',
+  'gains',
   'result',
   'order',
   'trace',

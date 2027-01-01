@@ -12,7 +12,8 @@ import {
   actions,
   events,
 } from './rules.js'
-import { deal, act, botMove, callOptions, inspectionView } from './engine.js'
+import { deal, act, botMove, callOptions, inspectionView, sideCards } from './engine.js'
+import { settle, renew, objective } from './score.js'
 import { esc } from './html.js'
 import { stackText, peekLabel } from './rulemap.js'
 
@@ -46,6 +47,11 @@ export function summary(r, cfg) {
 export function ruleBook(cfg) {
   return (
     `<p>${esc(cfg.notes)}</p>${required(cfg) ? '<p>' + format(cfg) + ' · ' + (cfg.shareHands ? 'Mains visibles entre coéquipiers' : 'Mains privées') + '</p>' : ''}<p>${esc(cfg.ranks)} · ${esc(cfg.suits)}</p><p>${cfg.tokens} jetons par joueur · ${cfg.turns ? 'Tour par tour' : 'Jeu libre'}</p>` +
+    (cfg.winAt
+      ? '<p>Premier à ' +
+        objective(cfg) +
+        ', compté à la fin de chaque manche. Une égalité se rejoue.</p>'
+      : '') +
     (cfg.turns && cfg.pass !== 'none' ? '<p>' + esc(passes[cfg.pass]) + '</p>' : '') +
     (cfg.interrupt && cfg.interrupt !== 'off'
       ? '<p>Coupe hors tour · ' +
@@ -136,6 +142,7 @@ export function sandbox(cfg, key, fixture = false) {
   }))
   const r = { cfg, players, key }
   const restart = () => {
+    renew(r)
     deal(r)
     if (fixture) {
       const deck = [...r.stock, ...r.pile, ...players.flatMap((p) => p.hand)].sort(
@@ -167,10 +174,12 @@ export function sandbox(cfg, key, fixture = false) {
     move: (m) => act(r, players[0], m),
     robot: () => botMove(r),
     view: () => {
-      const { disputeProof, inspections, ...visible } = r
+      settle(r)
+      const { disputeProof, inspections, dog, setAside, lastTrick, ...visible } = r
       return {
         ...visible,
         inspection: inspectionView(r, 0),
+        side: sideCards(r, 0),
         me: 0,
         hand: r.board?.blind ? [] : players[0].hand,
         stock: r.stock.length,
